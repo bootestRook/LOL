@@ -1,134 +1,150 @@
-import { heroes, kegLink } from '../../shared/data.js'
+import { Color } from 'three'
+import { heroes, kegLink, kegFuse } from '../../shared/data.js'
 import { distSq } from '../../shared/aim.js'
 
 const { sin, cos, PI, min, max } = Math
+const tau = 2*PI
 const clamp = v => min(1, max(0, v))
 const connected = (a, b) => distSq(a, b) <= kegLink ** 2 + 1e-7
+const radius = heroes[5].skills[1].radius
+const coal = new Color(0x29131d)
+const copper = new Color(0xb33e16)
+const blush = new Color(0xff4516)
+const silk = new Color(0xffc362)
+const sky = new Color(0x65eaff)
 
+// A dark twisted cord remains legible against both jungle and paving.
+// The dashed preview is deliberately different from a committed link.
 function thread(b, a, end, color, preview) {
-  const h = .48
-  b.ink.line('spark', a.x, a.y, h, end.x, end.y, h, .24, b.shade, .78)
-  b.tell.line('spark', a.x, a.y, h, end.x, end.y, h, .14, color, 1)
-  b.light.line('spark', end.x, end.y, h, a.x, a.y, h, .23, color, .84)
-  const n = preview ? 4 : 2
-  for (let i = 1; i < n; i++) {
-    const x = a.x + (end.x - a.x)*i/n, y = a.y + (end.y - a.y)*i/n
-    b.ink.sprite('shard', x, y, h, .42, b.shade, .91)
-    b.light.sprite('shard', x, y, h, .29, color, 1)
+  const dx = end.x - a.x, dy = end.y - a.y
+  const d = Math.hypot(dx, dy)
+  if (d < .88) return
+  const start = .42/d, stop = 1-start
+  const h = .38
+  const n = Math.ceil((d-.84) / (preview ? .56 : .4))
+  b.ink.line('silk', a.x, a.y, h, end.x, end.y, h, .109, coal, .87)
+  for (let i = 0; i < n; i++) {
+    const f = start + (stop-start)*i/n, g = f + (stop-start)*(preview ? .67 : .88)/n
+    b.ink.line('silk', a.x + dx*f, a.y + dy*f, h, a.x + dx*g, a.y + dy*g, h,
+      preview ? .099 : .041, color, preview ? 1 : .87)
   }
+  if (preview) b.flash(a.x + dx*.5, a.y + dy*.5, h, .48, color, .92)
 }
 
-// Ground circles show damage, the threads show connectivity. Those two
-// radii differ slightly, so the preview tests the actual server distance.
-export function drawLamps(b, t, aim) {
+// Only the small inner arc measures time. The thin outer circle is always
+// the actual blast radius, including while the last pip is waiting for a hit.
+function lampDial(b, lamp, time, color) {
+  const { x, y, decay, nextDecay } = lamp
+  const left = clamp((nextDecay - time) / decay)
+  const angle = PI*.5
+  const tip = angle + tau*left
+  b.ink.sweep(x, y, .12, .91, .16, angle, -tau, coal, .68, 0, true)
+  b.ink.sweep(x, y, .13, .88, .10, angle, -tau*left, color, 1, 0, true)
+  b.light.sweep(x, y, .14, .88, .055, angle, -tau*left, b.white, .83, 0, true)
+  b.light.sprite('glow', x + .83*cos(tip), y + .83*sin(tip), .16, .47, color, .86)
+}
+
+export function drawLamps(b, time, aim) {
   for (const lamp of b.units) {
-    if (lamp.kind !== 'keg') continue
-    const { x, y, hp, team, type } = lamp
-    const ready = hp === 1
-    const color = team === b.team ? b.gold : b.teamColors[1]
-    const radius = heroes[type].skills[1].radius
-    const alpha = ready ? .84 + .11*sin(t*6) : .52
-    b.ink.ring('ripple', x, y, .1, radius, b.shade, alpha*.57)
-    b.tell.ring('boundary', x, y, .12, radius, color, alpha)
-    b.light.sprite('glow', x, y, 1.27, ready ? 1.34 : .68, b.magic[type], alpha*.78)
-    if (ready) b.light.ring('ripple', x, y, .13, .74, color, alpha)
+    if (lamp.kind !== 'keg' || !lamp.hp || lamp.hidden) continue
+    const { x, y, hp, team, lit } = lamp
+    const ready = hp === 1, ally = team === b.team
+    const color = ally ? sky : b.teamColors[1]
+    const pulse = b.reduced ? 0 : sin(time * 7)
+    const fuse = lit && clamp((time - lit.at) / kegFuse)
+    const preview = aim && lamp.owner === aim.owner && connected(lamp, aim)
+    const rim = preview ? b.green : lit ? silk : color
+    b.ink.ring('lampRim', x, y, .1, radius, coal, .32)
+    const layer = ally ? b.ink : b.tell
+    layer.ring('lampRim', x, y, .12, radius, rim, preview || lit ? 1 : ready ? .68 : .44)
+    if (lit) {
+      b.light.sprite('glow', x, y, .81, 2.1 + fuse, b.magic[5], .6 + .4*fuse)
+      b.ink.sprite('flare', x, y, 1.46, .77 + fuse, silk, .98, .1, .64)
+      b.light.ring('ripple', x, y, .13, radius*(1 - fuse*.76), b.gold, .83)
+    } else if (ready) {
+      b.light.sprite('glow', x, y, 1.35, 1.3 + .18*pulse, b.magic[5], .9)
+      b.ink.ring('ripple', x, y, .13, .75, silk, .86)
+      b.light.ring('ripple', x, y, .14, .77, b.gold, .74 + .16*pulse)
+    } else lampDial(b, lamp, time, color)
     for (const other of b.units) {
       if (other.kind === 'keg' && lamp.id < other.id && lamp.owner === other.owner && connected(lamp, other))
-        thread(b, lamp, other, color, false)
+        thread(b, lamp, other, lit || other.lit ? b.gold : silk, false)
     }
-    if (aim && lamp.owner === aim.owner && connected(lamp, aim))
-      thread(b, lamp, aim, b.green, true)
+    if (preview) thread(b, lamp, aim, b.green, true)
   }
 }
 
-function floatingLamp(b, x, y, h, scale, alpha, angle) {
-  b.ink.sprite('lantern', x, y, h, scale, b.magic[5], alpha, angle)
-  b.light.sprite('glow', x, y, h, scale*1.36, b.gold, alpha*.92)
-  b.light.sprite('lantern', x, y, h, scale, b.gold, alpha*.54, angle)
-}
-
-export function drawArtisan(b, e, age, p, radius) {
-  const { x, y, tx, ty, skill, type } = e
-  const fire = b.magic[type]
-  if (skill === 0) {
-    // The travelling star is a separate event, only emitted on release.
-    const f = p*.84 / (Math.hypot(tx-x, ty-y) || 1)
-    b.flash(x+(tx-x)*f, y+(ty-y)*f, 1.46, .48+.81*p, fire, p, p*PI)
-  } else if (skill === 1) {
-    b.wave(tx, ty, .45+radius*.69*p, b.gold, 1-p)
-    b.burst(tx, ty, .66, 1.11, fire, p, 8, e.id)
-  } else {
-    const u = b.units.find(unit => unit.id === e.src)
-    if (!u) return
-    const f = clamp((age-.25)*1.9)
-    b.light.ring('gate', u.x, u.y, .14, radius, b.green, 1-f, -2*p)
-    b.wave(u.x, u.y, radius*(.64+.36*f), b.green, 1-f, .2+2.55*f)
-    b.burst(u.x, u.y, .58, radius, b.green, (age-.25)/.56, 13, e.id)
+// Traveling sparks follow only the branches the simulation ignited. A lamp
+// removed mid-flight takes its spark with it, even at a three-way fork.
+function drawFuse(b, e, age) {
+  const f = clamp(age / kegFuse)
+  for (const u of b.units) {
+    if (u.kind !== 'keg' || u.lit?.from !== e.target || !u.hp) continue
+    const dx = u.x-e.x, dy = u.y-e.y
+    const x = e.x + dx*f, y = e.y + dy*f, h = .61 + sin(f*PI)*.24
+    b.ink.line('silk', x, y, h, u.x, u.y, .61, .113, coal, .87)
+    b.ink.line('plume', x, y, h, e.x, e.y, .43, .43, blush, 1, .03)
+    b.light.line('plume', x, y, h, e.x, e.y, .43, .24, b.gold, 1, .03)
+    b.flash(x, y, h, 1.14, b.gold, 1, f*2)
+    b.light.sprite('glow', x, y, h, 1.25, silk, 1)
   }
 }
 
-export function lanternRing(b, e, radius, age, alpha) {
-  for (let i = 0; i < 6; i++) {
-    const a = i*PI/3 + age*.19
-    const h = 1.14 + .22*sin(i+age*2)
-    floatingLamp(b, e.x + cos(a)*radius*.95, e.y + sin(a)*radius*.95,
-      h, .76, .81*alpha, .13*sin(i+age))
-  }
+export function fire(b, x, y, h, size, angle, alpha) {
+  b.ink.sprite('flare', x, y, h, size, blush, alpha, angle, .77)
+  b.ink.sprite('flare', x, y, h - size*.086, size*.78, silk, alpha, angle, .76)
+  b.light.sprite('flare', x, y, h - size*.13, size*.56, b.white, alpha, angle, .79)
+  b.light.sprite('glow', x, y, h, size*1.62, b.magic[5], alpha*.83)
 }
 
-// Freeze the links at impact. A lamp placed later can join the next hop
-// but should not retroactively receive a spark from a spent lamp.
-export function burstLinks(e, units) {
-  return units.filter(u => u.kind === 'keg' && u.hp && u.owner === e.src && connected(u, e))
-}
-
-export function drawImpact(b, e, age, p, links) {
-  const { kind, x, y, type, id } = e
-  const fire = b.magic[type]
+export function drawLampHit(b, e, p) {
+  const { x, y, hp } = e
   const fade = 1-p
-  if (kind === 'burn') {
-    const victim = b.units.find(u => u.id === e.target)
-    if (!victim) return
-    for (let i = 0; i < 5; i++) {
-      const f = (age*1.94 + i/5) % 1
-      const a = i*2.4+age*2+id
-      const px = victim.x + .67*cos(a), py = victim.y + .67*sin(a)
-      b.light.line('plume', px, py, .35+f, px+.17*sin(a), py, 1.33+f, .58, fire, 1-f, .05)
-      b.ink.sprite('shard', px, py, .4+f, .38, b.gold, 1-f, .25*sin(a), .41)
+  b.flash(x, y, .9, fade * (hp ? 1.55 : 1.27), hp ? b.gold : b.ice, fade)
+  b.burst(x, y, .82, hp ? .92 : 1.48, hp ? silk : b.ice, p, hp ? 6 : 10, e.id)
+  if (!hp) {
+    b.ink.sprite('smoke', x, y, .6 + p, 1.3 + p, b.shade, .75*fade)
+    b.ink.ring('ripple', x, y, .12, 1.15 - p, b.ice, fade)
+  }
+}
+
+export function drawBlast(b, e, age) {
+  const { x, y, id } = e
+  const sun = e.kind === 'sun'
+  const r = sun ? 170/125 : radius
+  const spin = id * 2.4
+  const hot = clamp(1 - age/.23)
+  const ash = clamp(1 - age/.92)
+  const front = 1 - clamp(1 - age/.19)**2
+  const amount = b.reduced ? .63 : 1
+  b.ink.ring('scorch', x, y, .115, r*.94, coal, ash)
+  b.ink.ring('rift', x, y, .119, r*.72, coal, ash*.83, spin)
+  if (age < .55) {
+    const p = age/.55
+    for (let i = 0; i < (b.reduced ? 4 : 8); i++) {
+      const a = spin + i*2.4, v = (i*7%11)/11
+      const d = r*(.23+.4*v)*(1-(1-p)**4)
+      const px = x + d*cos(a), py = y + d*sin(a)
+      const h = .42 + p*(.8+v)
+      b.ink.sprite('smoke', px, py, h, (1.24+v)*(1+.72*p), coal, (1-p*p)*.67, a + p*.25)
+      if (p < .59) fire(b, px, py, h, (.65 + 1.54*v)*(1-p), -cos(a)*.86, clamp(1.8-3*p)*amount)
     }
-  } else if (kind === 'rain') {
-    const radius = heroes[type].skills[2].radius
-    for (let wave = 0; wave < 3; wave++) {
-      const t = age-wave*.25
-      if (t < -.25 || t > .43) continue
-      const alpha = clamp(1-t/.43)
-      for (let i = 0; i < 5; i++) {
-        const a = i*2.4 + id + wave
-        const r = radius*Math.sqrt((i+.2)/6)
-        const px = x + cos(a)*r, py = y + sin(a)*r
-        const h = max(.21, -t*22)
-        b.light.line('plume', px, py, h, px+.51, py, h+3.43, .37, fire, alpha, .06)
-        if (t < 0) floatingLamp(b, px, py, h, .78, alpha, -.16)
-        else b.flash(px, py, h, 1.14*alpha, b.gold, alpha)
-      }
-      if (t >= 0) b.wave(x, y, radius*(1-alpha*alpha), e.swift && e.team === b.team ? b.green : b.gold, alpha*.86)
-    }
-  } else {
-    const sun = kind === 'sun'
-    const radius = sun ? 170/125 : heroes[type].skills[1].radius
-    const f = clamp(p*2.5)
-    b.ink.ring('rift', x, y, .15, radius, fire, fade)
-    b.wave(x, y, radius*(1-(1-f)**2), b.gold, fade)
-    b.burst(x, y, .41, radius, fire, p, sun ? 22 : 15, id)
-    b.flash(x, y, .86, (sun ? 3.88 : 2.8)*fade, fire, fade)
-    if (sun) b.pillar(x, y, 11, 2.7*fade, b.gold, fade)
-    else if (age < .33) {
-      const k = age/.33
-      for (const u of links) {
-        const px = x + (u.x-x)*k, py = y + (u.y-y)*k
-        b.light.line('plume', px, py, .88, x, y, .64, .51, b.gold, 1, .15)
-        b.flash(px, py, .88, 1.35, fire, 1)
-      }
+    b.burst(x, y, .58, r, copper, p, b.reduced ? 7 : 16, id)
+  }
+  if (hot > 0) {
+    const core = hot*amount
+    b.light.ring('ripple', x, y, .15, r*front, silk, core)
+    b.ink.ring('rift', x, y, .16, r*.72, silk, core, spin)
+    b.light.sprite('glow', x, y, .75, 4.6*hot, b.magic[5], core)
+    b.flash(x, y, .75, (sun ? 3.66 : 2.42)*hot, b.gold, core, spin)
+    for (let i = 0; i < (b.reduced ? 5 : 13); i++) {
+      const a = i*2.4+spin, dx = r*cos(a), dy = r*sin(a)
+      const d = front*(.55 + .41*(i%3)/2)
+      const trail = d - .38*hot, lift = 1.9*front*(i%5)/5
+      b.light.line('plume', x+d*dx, y+d*dy, .5+lift, x+trail*dx, y+trail*dy,
+        .37+lift*.6, .11, b.gold, core, .028)
     }
   }
+  if (sun) b.pillar(x, y, 10, 2.4*hot, b.gold, hot*amount)
+  else if (age < kegFuse) drawFuse(b, e, age)
 }

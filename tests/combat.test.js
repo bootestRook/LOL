@@ -1,8 +1,11 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
 import { heroes } from '../shared/data.js'
 import { map } from '../shared/map.js'
+
+const hitDamage = (me, foe) => Math.round(me.atk * 100 / (100 + foe.armor))
 
 function duel(type = 1) {
   const seat = type % 5
@@ -37,12 +40,12 @@ test('the release frame commits melee damage or launches a projectile for each h
     const [shot] = of('attack')
     assert.equal(shot.time, 0.05 + windup)
     assert.ok(!view().windup)
-    assert.equal(shot.flight > 0, [1, 2, 4].includes(type))
+    assert.equal(shot.flight > 0, [1, 2, 4, 9].includes(type))
     if (shot.flight) assert.equal(foe.hp, foe.maxHp)
     send({ attack: false, target: null, x: -1 })
     step(Math.max(1, shot.flight * 20))
     assert.ok(me.x < 60 && Math.cos(me.angle) < 0)
-    assert.equal(foe.maxHp - foe.hp, me.atk)
+    assert.equal(foe.maxHp - foe.hp, hitDamage(me, foe))
     assert.ok(Math.abs(of('damage')[0].time - shot.time - shot.flight) < 1e-7)
   }
 })
@@ -59,7 +62,7 @@ test('moving, stopping, retargeting, recall, control, death and vision loss canc
     if (reason === 'target') attack(Object.assign(sim.heroes[6], { x: 60, y: 64 }))
     if (reason === 'recall') send({ recall: true })
     if (reason === 'stun') sim.stun(me, 1)
-    if (reason === 'death') sim.damage(foe, me, me.hp)
+    if (reason === 'death') sim.damage(foe, me, me.hp, true)
     if (reason === 'brush') {
       const { x, y } = map.brush[11]
       Object.assign(foe, { x, y })
@@ -86,27 +89,30 @@ test('a chase plants at maximum range, tolerates a walking target, and a launche
   assert.equal(me.x, 60)
   assert.equal(of('attack').length, 1)
   assert.equal(foe.hp, foe.maxHp)
-  sim.damage(foe, me, me.hp)
+  sim.damage(foe, me, me.hp, true)
   foe.x += 2
   step(7)
-  assert.equal(foe.maxHp - foe.hp, me.atk)
+  assert.equal(foe.maxHp - foe.hp, hitDamage(me, foe))
   assert.equal(me.hp, 0)
 })
 
 test('on-hit effects wait for impact and are discarded when the target dies in flight', () => {
   for (const dies of [false, true]) {
     const { sim, me, foe, attack, step } = duel(2)
+    Object.assign(me, map.spawns[me.team], { gold: 900 })
+    sim.buy(me, 1053)
+    assert.equal(me.lifesteal, 0.07)
+    Object.assign(me, { x: 60, y: 60 })
     me._combat = sim.time
     me.hp = 500
     const hp = me.hp
-    me.lifesteal = 0.25
     attack()
     step(5)
     assert.equal(me.hp, hp)
     assert.equal(foe._slow, 0)
-    if (dies) sim.damage(sim.heroes[0], foe, foe.hp)
+    if (dies) sim.damage(sim.heroes[0], foe, foe.hp, true)
     step(4)
-    assert.equal(me.hp, hp + (dies ? 0 : Math.round(me.atk / 4)))
+    assert.equal(me.hp, hp + (dies ? 0 : Math.round(hitDamage(me, foe) * 0.07)))
     assert.equal(foe._slow, dies ? 0 : 0.18)
   }
 })
@@ -116,15 +122,17 @@ test('attack speed shortens windup and sustained fire keeps its interval to with
     const { sim, me, foe, step, view, attack, of } = duel()
     if (equipped) {
       Object.assign(me, map.spawns[me.team])
-      me.gold = 1000
-      sim.buy(me, 2)
+      me.gold = 1100
+      sim.buy(me, 3006)
+      const base = heroes[me.type]
+      assert.equal(me.interval, 1 / (1 / base.interval + base.attackSpeedRatio * 0.3))
       Object.assign(me, { x: 60, y: 60 })
     }
     foe.hp = foe.maxHp = 5000
     attack()
     step()
     assert.equal(view().windup, equipped ? 0.1 : 0.15)
-    step(170)
+    step(Math.ceil((10 * me.interval + 0.2) * 20))
     const shots = of('attack')
     assert.ok(shots.length >= 11)
     const drift = shots.at(-1).time - shots[0].time - me.interval * (shots.length - 1)

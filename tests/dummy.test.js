@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { addPlayer, createRoom, finishDraft, rosterAction } from '../server/roster.js'
@@ -106,8 +107,8 @@ test('a dummy keeps taking hits at one life, grants no kills and resets after fi
   assert.deepEqual([dummy.x, dummy.y, dummy.hp, dummy.target], [guard.x - 4, guard.y, dummy.maxHp, null])
   assert.ok(sim.structures.every(s => s.target !== dummy.id))
   const gold = player.gold
-  sim.damage(player, dummy, dummy.maxHp + 200)
-  assert.equal(sim.damage(player, dummy, 99), 99)
+  sim.damage(player, dummy, dummy.maxHp + 200, true)
+  assert.equal(sim.damage(player, dummy, 99), Math.round(99 * 100 / (100 + dummy.armor)))
   assert.deepEqual([dummy.hp, dummy.d, player.k, player.gold, player.xp], [1, 0, 0, gold, 0])
   assert.deepEqual(sim.kills, [0, 0])
   advance(99)

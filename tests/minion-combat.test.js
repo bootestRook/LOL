@@ -1,20 +1,23 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
 import { cast } from '../server/abilities.js'
-import { troops } from '../server/minions.js'
+import { minionAttack, troops } from '../server/minions.js'
+import { waveStats } from '../server/waves.js'
 import { map } from '../shared/map.js'
 
 const match = () => new Simulation(Array.from({ length: 10 }, (_, i) => ({ hero: i % 5, bot: false })))
 const advance = (sim, frames) => {
   for (let i = 0; i < frames; i++) sim.tick()
 }
+const physical = (target, amount) => Math.round(amount * 100 / (100 + target.armor))
 
 // Hold the units still so only changes to target priority affect each scan.
 function lane() {
   const sim = match()
   const soldier = (team, x) => sim.add({
-    team, kind: 'minion', type: 'melee', lane: 1, level: 1, hp: 477, r: 0.4,
+    team, kind: 'minion', type: 'melee', lane: 1, level: 1, ...waveStats(1).melee, r: 0.4,
     range: 1.28, speed: 0, attackCd: 60, x, y: 75, _path: [{ x, y: 75 }], _step: 0,
   })
   const guard = soldier(0, 75)
@@ -184,15 +187,47 @@ test('ranged windup is interruptible but a released bolt survives the shooter an
     advance(sim, 15)
     assert.equal(enemy.hp, hp)
     sim.tick()
-    assert.equal(hp - enemy.hp, newLife ? 0 : 15)
+    const hit = sim.events.find(e => e.kind === 'damage' && e.src === guard.id)
+    if (newLife) assert.equal(hit, undefined)
+    else assert.equal(hit.value, physical(enemy, 15))
+  }
+})
+
+test('soldiers use current health on impact against other soldiers and siege multipliers against structures', () => {
+  function hit(type, kind) {
+    const source = { ...troops[type], type, x: 0, y: 0, attackCd: 0, atk: 100 }
+    const target = { kind, x: 1, y: 0, hp: 1000 }
+    let damage, impact
+    const sim = {
+      time: 0,
+      emitAttack() {},
+      after(delay, hit) { impact = hit },
+      damage(u, v, amount) { damage = amount },
+    }
+    minionAttack(sim, source, target)
+    sim.time = source._releaseAt
+    if (!source.projectileSpeed) target.hp = 400
+    minionAttack(sim, source, target)
+    if (source.projectileSpeed) {
+      target.hp = 400
+      impact()
+    }
+    return damage
+  }
+  for (const [type, bonus] of [['melee', 8], ['ranged', 14], ['cannon', 20], ['super', 0]]) {
+    assert.equal(hit(type, 'minion'), 100 + bonus)
+    assert.equal(hit(type, 'hero'), 60)
+    assert.equal(hit(type, 'tower'), type === 'cannon' ? 84 : 60)
+    assert.equal(hit(type, 'inhibitor'), type === 'super' ? 25 : 60)
+    assert.equal(hit(type, 'core'), type === 'super' ? 25 : 60)
   }
 })
 
 test('tower shots leave a last-hit window after two melee or one caster hit, prioritizing fresh siege targets', () => {
   const sim = match()
   const tower = sim.structures.find(s => s.team === 0 && s.tier === 1)
-  const spawn = (type, dx, hp) => sim.add({
-    kind: 'minion', team: 1, type, hp, x: tower.x + dx, y: tower.y, r: 0.4, stun: 10,
+  const spawn = (type, dx) => sim.add({
+    kind: 'minion', team: 1, type, ...waveStats(3)[type], x: tower.x + dx, y: tower.y, r: 0.4, stun: 10,
   })
   const fire = (target) => {
     const hp = target.hp
@@ -208,19 +243,19 @@ test('tower shots leave a last-hit window after two melee or one caster hit, pri
     assert.equal(hit.target, target.id)
     assert.equal(hit.value, hp - target.hp)
   }
-  const caster = spawn('ranged', 2, 296)
-  const melee = spawn('melee', 4, 477)
+  const caster = spawn('ranged', 2)
+  const melee = spawn('melee', 4)
   fire(melee)
-  const cannon = spawn('cannon', 6, 912)
+  const cannon = spawn('cannon', 6)
   fire(melee)
   assert.equal(melee.hp, 47)
   fire(melee)
   assert.equal(melee.hp, 0)
   fire(cannon)
-  assert.equal(cannon.hp, 784)
+  assert.equal(cannon.hp, 722)
   cannon.hp = 0
   fire(caster)
-  assert.equal(caster.hp, 89)
+  assert.equal(caster.hp, 85)
   fire(caster)
   assert.equal(caster.hp, 0)
 })
@@ -239,10 +274,12 @@ test('trading places under a tower preserves the existing hero lock and ramp', (
   advance(sim, shot.flight * 20)
   const hit = sim.events.find(e => e.kind === 'damage' && e.src === tower.id)
   assert.equal(hit.x, first.x)
-  assert.equal(first.maxHp - first.hp, tower.atk)
+  assert.equal(hit.value, physical(first, tower.atk * (1 + 0.05 / 800)))
   advance(sim, tower.interval * 20)
   assert.equal(tower.target, first.id)
-  assert.equal(first.maxHp - first.hp, tower.atk + Math.round(tower.atk * 1.25))
+  const second = sim.events.find(e => e.kind === 'damage' && e.src === tower.id)
+  assert.equal(second.target, first.id)
+  assert.equal(second.value, physical(first, tower.atk * 1.25 * (1 + (0.05 + tower.interval) / 800)))
   assert.equal(other.hp, other.maxHp)
 })
 
@@ -260,9 +297,14 @@ test('a launched tower shot stays with the original life even if the tower chang
     tower.hp = 0
     if (newLife) first._life++
     advance(sim, shot.flight * 20 - 1)
-    assert.equal(first.maxHp - first.hp, newLife ? 0 : tower.atk)
+    const hit = sim.events.find(e => e.kind === 'damage' && e.src === tower.id)
+    if (newLife) assert.equal(hit, undefined)
+    else {
+      assert.equal(hit.target, first.id)
+      assert.equal(hit.value, physical(first, tower.atk * (1 + 0.05 / 800)))
+      assert.equal(hit.team, tower.team)
+    }
     assert.equal(other.hp, other.maxHp)
-    if (!newLife) assert.equal(sim.events.find(e => e.kind === 'damage' && e.src === tower.id).team, tower.team)
   }
 })
 
@@ -340,7 +382,7 @@ test('isolated units see incoming lane and base tower shots even at the edge of 
     const source = sim.structures.find(s => s.team === 0 && s.tier === tier)
     const angle = tier === 4 ? Math.PI * 0.75 : 0
     const unit = sim.add({
-      kind: 'minion', type: 'super', team: 1, hp: 1600, r: 0.64, stun: 1,
+      kind: 'minion', type: 'super', team: 1, ...waveStats(1).super, r: 0.64, stun: 1,
       x: source.x + Math.cos(angle) * (source.range + 0.6),
       y: source.y + Math.sin(angle) * (source.range + 0.6),
     })

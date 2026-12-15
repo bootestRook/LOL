@@ -67,7 +67,8 @@ function badge(ctx, x, y, s, unit, edge) {
   if (!unit.locked) {
     ctx.fillStyle = '#fff2cd'
     ctx.font = 'bold ' + Math.max(9, Math.round(11.5 * s)) + font
-    ctx.fillText(unit.level, x + 0.5, y + 0.5)
+    // Preserve the puppet mark even when crowded bars have to hide names.
+    ctx.fillText(unit.owner != null ? '偶' : unit.level, x + 0.5, y + 0.5)
   } else {
     ctx.beginPath()
     ctx.arc(x, y - s, 2.35 * s, Math.PI, Math.PI * 2)
@@ -253,15 +254,20 @@ function bar(ctx, mark, s, chip) {
   if (recall > 0) {
     ctx.fillStyle = '#b5faff'
     ctx.fillRect(left, top + height + 3, w * (1 - recall / 4), 2)
-  } else if (unit.stars) {
-    const step = Math.round(9 * s)
+  } else if (unit.type === 7) {
+    const step = Math.round(10 * s)
     const start = Math.round(x - starLimit * step / 2)
     const y = top + height + 3
+    const full = unit.stars === starLimit
     ctx.fillStyle = ink
     ctx.fillRect(start - 1, y, step * starLimit + 1, mp + 2)
     for (let i = 0; i < starLimit; i++) {
-      ctx.fillStyle = unit.stars === starLimit ? '#ffdf84' : i < unit.stars ? '#d6b2ff' : '#524668'
+      ctx.fillStyle = full ? '#ffbe51' : i < unit.stars ? '#be88ff' : '#504966'
       ctx.fillRect(start + i * step, y + 1, step - 1, mp)
+      if (i < unit.stars) {
+        ctx.fillStyle = full ? '#fffad8' : '#f8e5ff'
+        ctx.fillRect(start + i * step, y + 1, step - 1, 1)
+      }
     }
   }
   if (mark.named) {
@@ -283,7 +289,7 @@ function arrange(marks, s) {
     const covered = m.unit.inBrush
     const offset = (covered ? 0 : m.hero || m.unit.locked ? 10 : 0) * s
     const r = m.w / 2 + (covered ? 21 * s : offset) + 1
-    const bottom = (m.unit.stars ? 15 : m.hero || m.unit.locked ? 10 : m.large ? 7 : 3) * s
+    const bottom = (m.hero && m.unit.type === 7 ? 15 : m.hero || m.unit.locked ? 10 : m.large ? 7 : 3) * s
     const base = m.y
     let x = m.x - offset
     const limit = m.y - (m.large ? 38 : 6) * s
@@ -325,19 +331,21 @@ export function createLabels(canvas, myId) {
   const impacts = new Map()
   const numbers = []
   let clock
-  function event(e) {
+  function event(e, source, target) {
     if (e.x < 0 || e.y < 0) return
-    const reward = e.src === myId && (e.kind === 'death' || e.kind === 'kill') && e.gold > 0
+    const dealt = e.src === myId || (source?.kind === 'hero' && source.owner === myId)
+    const received = e.target === myId || (target?.kind === 'hero' && target.owner === myId)
+    const reward = dealt && (e.kind === 'death' || e.kind === 'kill') && e.gold > 0
     if (!reward && e.kind !== 'heal' && e.kind !== 'damage') return
     const heal = e.kind === 'heal'
     if (e.kind === 'damage' && e.value > 0) {
       impacts.set(e.target, { t: clock, amount: e.value })
     }
-    if (e.src !== myId && e.target !== myId) return
+    if (!dealt && !received) return
     const shield = !heal && e.absorbed && !e.value
     const amount = reward ? e.gold : shield ? e.absorbed : e.value
     if (!amount) return
-    const color = reward ? '#ffde60' : heal ? '#91ffad' : shield ? '#c6f6ff' : e.target === myId ? '#ff8976' : '#fff1ce'
+    const color = reward ? '#ffde60' : heal ? '#91ffad' : shield ? '#c6f6ff' : received ? '#ff8976' : '#fff1ce'
     // Merge simultaneous damage ticks by target, including stacked area effects.
     const last = numbers.find(
       (n) => n.target === e.target && n.color === color && (!clock || clock - n.t < 0.17),
@@ -346,7 +354,7 @@ export function createLabels(canvas, myId) {
       last.amount += amount
       return
     }
-    const side = e.target === myId ? (heal ? 1 : -1) : e.id % 2 ? 1 : -1
+    const side = received ? (heal ? 1 : -1) : e.id % 2 ? 1 : -1
     numbers.push({
       t: clock,
       target: e.target,
@@ -361,7 +369,7 @@ export function createLabels(canvas, myId) {
     })
     if (numbers.length > 22) numbers.shift()
   }
-  function draw(t, units, project, waveMarks) {
+  function draw(t, units, project, waveMarks, controlledId) {
     const width = innerWidth,
       screen = innerHeight
     const s = clamp(Math.min(screen / 755, width / 1140), 0.74, 1.26)
@@ -380,7 +388,7 @@ export function createLabels(canvas, myId) {
       const { id, kind, type } = unit
       const p = project(unit.x, unit.y, height(kind, type) + (unit.lift || 0))
       if (p.x < -90 || p.x > width + 90 || p.y < -8 || p.y > screen + 40) continue
-      const self = id === myId,
+      const self = id === controlledId,
         hero = kind === 'hero',
         small = kind === 'minion' && type !== 'super'
       const epic = type === 'dragon' || type === 'titan'
@@ -401,7 +409,7 @@ export function createLabels(canvas, myId) {
       marks.push({
         unit,
         seal,
-        aggro: kind === 'minion' && unit.target === myId,
+        aggro: kind === 'minion' && (unit.target === controlledId || unit.target === myId),
         self,
         hero,
         epic,

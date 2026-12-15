@@ -1,8 +1,10 @@
 import { heroes } from '../../shared/data.js'
 import { drawSummoner } from './summons.js'
-import { drawArtisan, lanternRing } from './lanterns.js'
+import { drawArtisan } from './artisan.js'
 import { drawTide } from './tides.js'
 import { drawStars } from './stars.js'
+import { drawKite } from './kites.js'
+import { drawSilk } from './silk.js'
 
 const { sin, cos, PI, min, max, atan2 } = Math
 const tau = 2 * PI
@@ -14,14 +16,18 @@ const castLifetime = [
   [.96, .63, 1.79, .96],
   [.54, .85, 1.02, .88],
   [.77, .93, 3.73, 1.15],
-  [.25, .46, .25, .83],
+  [heroes[5].skills[0].windup, .36, heroes[5].skills[2].windup, heroes[5].skills[3].windup + .65],
   [null, .25, .25, .58],
-  [.42, .38, 1.16, .46],
+  [.42, .38, heroes[7].skills[2].recovery + .3, heroes[7].skills[3].recovery + .12],
+  [.37, .42, .71, .43],
+  [.41, .45, heroes[9].skills[2].recovery + .44, heroes[9].skills[3].windup + .18],
 ]
 const spellLifetime = { flash: .53, heal: 1.5, barrier: .58, ghost: .8, ignite: .55, exhaust: .72, smite: .48, cleanse: .7 }
 const secondLifetime = [.92, .52, 0, .6]
 export function castDuration(e) {
   if (e.spell) return spellLifetime[e.spell]
+  if (e.type === 8 && (e.skill === 1 || e.second)) return e.duration
+  if (e.type === 9 && e.puppet) return e.second ? .35 : .42
   if (e.type === 6 && e.skill === 0 && !e.second) {
     const q = heroes[e.type].skills[0]
     return q.windup + Math.hypot(e.tx - e.x, e.ty - e.y) / q.projectileSpeed
@@ -353,15 +359,13 @@ function breeze(b, e, r, p) {
 export function drawCast(b, e, age, p) {
   if (e.spell) return drawSummoner(b, e, p)
   const { type, skill } = e
+  if (type === 8) return drawKite(b, e, p)
+  if (type === 9) return drawSilk(b, e, age, p)
   const { mode, radius } = heroes[type].skills[skill]
   const angle = atan2(e.ty-e.y, e.tx-e.x)
-  if (type === 7) {
-    if (skill === 2) corridor(b, e, radius, angle, clamp((.9-age)*9))
-    return drawStars(b, e, age, p, angle, radius)
-  }
+  if (type === 7) return drawStars(b, e, age, p, angle, radius)
   if (type === 6) return drawTide(b, e, age, p, angle)
-  if (type === 5 && skill === 2) field(b, e, 'gate', e.tx, e.ty, radius, 1, .19*(age-.25))
-  else if (type === 5) drawArtisan(b, e, age, p, radius)
+  if (type === 5) drawArtisan(b, e, age, p)
   else if (skill === 3 && type === 0) twinWind(b, e, radius, age, angle)
   else if (skill === 3 && type === 1) firefly(b, e, radius, age)
   else if (skill === 3 && type === 3) roar(b, e, radius, p)
@@ -373,14 +377,4 @@ export function drawCast(b, e, age, p) {
   else if (type === 2) frost(b, e, radius, age)
   else if (type === 3) mountain(b, e, radius, age, p)
   else flower(b, e, radius, age, p)
-}
-
-// A fresh volley carries the end of the whole storm. Rotate continuously
-// across group boundaries, including when rejoining an active battle.
-export function drawStorm(b, e, remaining) {
-  const radius = heroes[e.type].skills[2].radius
-  const age = 8-remaining
-  const alpha = clamp(remaining*2)
-  field(b, e, 'gate', e.x, e.y, radius, alpha, .19*age)
-  lanternRing(b, e, radius, age, alpha)
 }

@@ -3,10 +3,10 @@ import { map } from '../shared/map.js'
 
 // Centre to target edge: own radius + 110/550/300/170 units at 125 units per metre.
 export const troops = {
-  melee: { interval: 0.8, range: 1.28, r: 0.4, gold: 48, bonus: 0.02, towerRank: 1 },
-  ranged: { interval: 1.5, range: 4.8, r: 0.4, gold: 42, bonus: 0.035, towerRank: 2, projectileSpeed: 650 / 125 },
-  cannon: { interval: 1, range: 2.9, r: 0.5, gold: 75, bonus: 0.05, towerRank: 0, projectileSpeed: 1200 / 125 },
-  super: { interval: 1 / 0.85, range: 2, r: 0.64, gold: 75, bonus: 0, towerRank: 0 },
+  melee: { interval: 0.8, range: 1.28, r: 0.4, bonus: 0.02, towerRank: 1 },
+  ranged: { interval: 1.5, range: 4.8, r: 0.4, bonus: 0.035, towerRank: 2, projectileSpeed: 650 / 125 },
+  cannon: { interval: 1, range: 2.9, r: 0.5, bonus: 0.05, towerRank: 0, projectileSpeed: 1200 / 125 },
+  super: { interval: 1 / 0.85, range: 2, r: 0.64, bonus: 0, towerRank: 0 },
 }
 
 export function towerHit(tower, minion) {
@@ -145,6 +145,9 @@ export function minionAttack(sim, u, target) {
     let damage = u.atk
     if (target.kind === 'minion') {
       damage += target.hp * bonus
+    } else if (u.type === 'super' && (target.kind === 'inhibitor' || target.kind === 'core')) {
+      // The final push can send two supers down each of three roads.
+      damage *= 0.25
     } else {
       damage *= u.type === 'cannon' && target.kind === 'tower' ? 0.84 : 0.6
     }

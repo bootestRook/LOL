@@ -1,12 +1,26 @@
+import { freshInput, fighter, learn, train } from './fighter.js'
+import { chooseMask, dismiss, resetSilk, tickSilk } from './silk.js'
 import { map, move, brushAt, blocked, clearLine, pathfind } from '../shared/map.js'
-import { heroes, items, recommend, canLearn, salePrice, firstWaveAt, castBuffer, castTime, defaultSpells, skillFor, manaCost, upgradeCost, upgrades, kegCapacity } from '../shared/data.js'
-import { canAttack, canTargetSpell, inside, structure } from '../shared/aim.js'
-import { learnKeg, tickArtisan, tickKegs } from './lanterns.js'
+import { heroes, items, firstWaveAt, castBuffer, castTime, isDoll, skillFor, manaCost, upgradeCost, upgrades, kegCapacity } from '../shared/data.js'
+import { attackDistanceSq, canAttack, canTargetSpell, inside, structure } from '../shared/aim.js'
+import { nextPurchase } from '../shared/shop.js'
+import { buyComponents, buyItem, sellItem, undoItem } from './shop.js'
+import * as defense from './items/defense.js'
+import * as progression from './items/progression.js'
+import { execute } from './items/lethality.js'
+import { sharedLastHit } from './items/quests.js'
+import { recalculate, tickEquipment, tickPuppetEquipment, useItem, onKill, onDeath, onControl, onAid, onDamage,
+  received, wounded, damageAmount, vamp } from './equipment.js'
+import { tickArtisan, tickKegs } from './lanterns.js'
 import { waveAt, waveStats, laneTroops, minionInterval, updateSideSpeed, marchMinion } from './waves.js'
-import { brushReveal, farLocation, trinkets, visionRadius, ward, wardLocation } from '../shared/vision.js'
+import { camps, monsterStats } from './monsters.js'
+import { resistance } from './resistance.js'
+import { brushReveal, trinkets, visionRadius, wardLocation } from '../shared/vision.js'
+import * as vision from './items/vision.js'
 import { cast, resolveTarget } from './abilities.js'
-import { initTide, recastPending, resetTide, tickTide } from './tide.js'
-import { blockStarHit, resetStars, starPower, tickStars } from './stars.js'
+import { recastPending, resetTide, tickTide } from './tide.js'
+import { blockStarHit, resetStars, tickStars } from './stars.js'
+import { resetKite, syncKite, tickKite } from './kite.js'
 import { tickKicks } from './kick.js'
 import { advanceAttack, beginAttack, cancelAttack } from './attacks.js'
 import { troops, towerHit, ghosted, protectChampion, minionTarget, minionAttack, baseSiegeRadius } from './minions.js'
@@ -21,7 +35,6 @@ const remaining = (n, dt) => (n > dt + 1e-7 ? n - dt : 0)
 const round = (n) => Math.round(n * 100) / 100
 // Both endpoints are sent to the client to the nearest 0.01 metre.
 const rangeTolerance = Math.SQRT2 / 100
-const freshInput = () => ({ x: 0, y: 0, attack: false, priority: 'hero', casts: new Map() })
 const inFountain = (h) => near(h, map.spawns[h.team], map.fountainRadius)
 const canShop = (h) => !h.hp || inFountain(h)
 
@@ -37,36 +50,6 @@ function observes(source, point, radius, brush) {
   return brush === -1 || structure(source) || brushAt(source.x, source.y) === brush
 }
 
-// Get a complete basic kit early, then prioritise each role's most useful skills.
-const learnOrder = [
-  [1, 0, 3],
-  [0, 3, 1],
-  [0, 1, 3],
-  [0, 3, 1],
-  [0, 1, 3],
-  [0, 1, 3],
-  [0, 1, 3],
-  [0, 1, 3],
-]
-const defaultPriority = [2, 0, 1, 3]
-const priorityOrder = [defaultPriority, [2, 0, 3, 1], defaultPriority, defaultPriority, [2, 1, 0, 3], defaultPriority, [2, 0, 3, 1], [2, 0, 3, 1]]
-
-function learn(h, index) {
-  if (!canLearn(h, index)) return
-  h.ranks[index]++
-  if (h.type === 5 && index === 1) learnKeg(h)
-  h.points--
-}
-
-function train(h) {
-  while (h.autoLearn && h.points) {
-    const first = learnOrder[h.type].find((i) => !h.ranks[i])
-    const index = first ?? priorityOrder[h.type].find((i) => canLearn(h, i))
-    if (index === undefined) break
-    learn(h, index)
-  }
-}
-
 // The first ten IDs stay bound to seats for the whole match, including during reconnects.
 function spawnPoint(id) {
   const team = Math.floor(id / 5)
@@ -78,43 +61,6 @@ function spawnPoint(id) {
   return { x: p.x + (side + front) * sign, y: p.y + (side - front) * sign }
 }
 
-function recalculate(h) {
-  const def = heroes[h.type]
-  const stats = (key) => h.items.reduce((total, i) => total + (items[i][key] || 0), 0)
-  const baseHP = def.hp * (1 + 0.062 * (h.level - 1))
-  h.baseHp = Math.round(baseHP)
-  const newMax = Math.round((baseHP + stats('hp')) * (h.buffs.titan ? 1.12 : 1))
-  if (h.hp > 0) h.hp = Math.max(1, Math.min(newMax, h.hp + Math.max(0, newMax - h.maxHp)))
-  h.maxHp = newMax
-  const maxMana = def.energy ? def.mana : def.mana + 22 * (h.level - 1) + stats('mana')
-  h.mana = Math.min(maxMana, h.mana + Math.max(0, maxMana - h.maxMana))
-  h.maxMana = maxMana
-  h.manaRegen = def.energy ? def.manaRegen : def.manaRegen + 0.16 * (h.level - 1) + (h.buffs.blue ? 6 : 0)
-  const base = def.atk * (1 + 0.06 * (h.level - 1))
-  h.baseAtk = Math.round(base)
-  h.crit = stats('crit')
-  h.ap = stats('ap')
-  h.spellblade = h.items.some((i) => items[i].spellblade)
-  const atk = base + stats('atk')
-  h.atk = Math.round(atk * (h.buffs.dragon ? 1.1 : 1) * (h.buffs.red ? 1.1 : 1)) + starPower(h)
-  h.speed = (def.speed + stats('speed') + (h.buffs.blue ? 0.5 : 0)) * (1 + h._haste)
-  const levels = h.level - 1
-  // Tide's growth starts at 72% of a full increment and catches up at 18.
-  const growth = h.type === 6 ? 0.03 * levels * (0.7025 + 0.0175 * levels) : 0.012 * levels
-  h._attackSpeed = stats('haste') + growth
-  h.interval = def.interval / (1 + h._attackSpeed + (h.flurry ? 0.4 : 0))
-  h.cdr = Math.min(0.4, stats('cdr') + (h.buffs.blue ? 0.15 : 0))
-  h.armor = stats('armor')
-  h.lifesteal = stats('lifesteal')
-}
-
-const camps = {
-  small: { hp: 580, atk: 45, r: 0.7, spawn: 0, respawn: 45, gold: 62 },
-  red: { hp: 1120, atk: 68, r: 1.1, spawn: 0, respawn: 65, gold: 100 },
-  blue: { hp: 1120, atk: 68, r: 1.1, spawn: 0, respawn: 65, gold: 100 },
-  dragon: { hp: 3900, atk: 155, r: 2, spawn: 75, respawn: 100, gold: 92 },
-  titan: { hp: 5800, atk: 210, r: 2, spawn: 140, respawn: 135, gold: 120 },
-}
 
 export class Simulation {
   constructor(seats) {
@@ -138,65 +84,7 @@ export class Simulation {
     this.heroes = []
     for (const [id, seat] of seats.entries()) {
       if (!seat) continue
-      const { name, hero: type, bot, lane = id % 5, difficulty = 1, spells = defaultSpells } = seat
-      const def = heroes[type]
-      const h = this.add({
-        ...spawnPoint(id),
-        team: Math.floor(id / 5),
-        kind: 'hero',
-        type,
-        name,
-        bot,
-        dummy: seat.dummy,
-        lane,
-        difficulty,
-        spells,
-        auto: bot && !seat.dummy,
-        autoLearn: bot && !seat.dummy,
-        _humanAuto: false,
-        _humanLearn: false,
-        _input: freshInput(),
-        _castLock: 0,
-        _swing: null,
-        _life: 0,
-        hp: def.hp,
-        mana: def.mana,
-        maxMana: def.mana,
-        _haste: 0,
-        _hasteTime: 0,
-        range: def.range,
-        r: 0.6,
-        level: 1,
-        xp: 0,
-        nextXp: xpFor(1),
-        gold: 500,
-        cs: 0,
-        items: [],
-        cd: [0, 0, 0, 0, 0, 0],
-        trinket: 'ward',
-        ward: null,
-        wardCd: 0,
-        sweep: 0,
-        far: null,
-        ranks: [0, 0, 0, 0],
-        points: 1,
-        recall: 0,
-        respawn: 0,
-        buffs: {},
-        k: 0,
-        d: 0,
-        a: 0,
-        _streak: 0,
-        _multiKill: 0,
-        _lastKill: 0,
-        _hitBy: new Map(),
-        _combat: -10,
-      }, id)
-      if (type === 5) Object.assign(h, {
-        charges: 0, recharge: 0, burnCd: 0, silver: 0, upgrades: upgrades.map(() => false),
-      })
-      if (type === 6) initTide(h)
-      if (type === 7) resetStars(h)
+      const h = this.add({ ...spawnPoint(id), ...fighter(id, seat) }, id)
       recalculate(h)
       train(h)
       this.heroes.push(h)
@@ -264,24 +152,16 @@ export class Simulation {
 
   spawnMonster(home) {
     const type = home.kind
-    const def = camps[type]
-    const factor = 1 + Math.min(this.time / 490, 1.5)
-    const level = this.heroes.length ? Math.round(this.heroes.reduce((sum, h) => sum + h.level, 0) / this.heroes.length) : 1
+    const level = this.heroes.length ? this.heroes.reduce((sum, h) => sum + h.level, 0) / this.heroes.length : 1
     this.add({
       x: home.x,
       y: home.y,
       home,
       kind: 'monster',
       team: 2,
-      level,
       type,
       angle: type === 'dragon' ? -Math.PI / 4 : (3 * Math.PI) / 4,
-      hp: Math.round(def.hp * factor),
-      atk: Math.round(def.atk * factor),
-      interval: 1.2,
-      r: def.r,
-      range: def.r + 1.3,
-      speed: 4.2,
+      ...monsterStats(type, level),
       _aggro: 0,
     })
   }
@@ -321,7 +201,7 @@ export class Simulation {
             x: path[0].x + spawnDistance * Math.cos(angle),
             y: path[0].y + spawnDistance * Math.sin(angle),
             angle,
-            hp: stats[type].hp,
+            ...stats[type],
             atk: stats[type].atk * (titan ? 1.3 : 1),
             interval: def.interval,
             r: def.r,
@@ -343,6 +223,14 @@ export class Simulation {
     const h = this.byId.get(id)
     if (this.winner !== null || h?.kind !== 'hero' || h.bot === bot) return
     h.bot = bot
+    if (h._puppet) {
+      const p = h._puppet
+      p.bot = bot
+      p._input = freshInput()
+      p.target = null
+      cancelAttack(p)
+      delete p._brain
+    }
     h._input = freshInput()
     cancelAttack(h)
     h.auto = bot || h._humanAuto
@@ -365,11 +253,13 @@ export class Simulation {
 
   input(id, data) {
     const h = this.byId.get(id)
-    if (this.winner !== null || h?.kind !== 'hero' || !data) return
+    if (this.winner !== null || h?.kind !== 'hero' || h.owner != null || !data) return
     if (data.refill === true && this.canRefill(h)) {
       while (h.level < trinkets.far.level) this.gainXp(h, h.nextXp - h.xp)
       if (h.type === 6) resetTide(h)
       if (h.type === 7) resetStars(h)
+      if (h.type === 8) resetKite(h)
+      if (h.type === 9) resetSilk(this, h, true)
       if (h.type === 5 && h.ranks[1]) {
         h.charges = kegCapacity(h.ranks[1])
         h.recharge = h.burnCd = 0
@@ -377,7 +267,8 @@ export class Simulation {
       recalculate(h)
       h._input.casts.clear()
       h.cd.fill(0)
-      h.wardCd = 0
+      vision.refillTrinket(h)
+      h.gearCd = {}
       h.hp = h.maxHp
       h.mana = h.maxMana
       return
@@ -405,17 +296,35 @@ export class Simulation {
       h.upgrades[upgrade] = true
     }
     const cmd = h._input
-    if (Number.isInteger(data.buy) && items[data.buy]) cmd.buy = data.buy
+    if (Number.isInteger(data.buy) && items[data.buy]) cmd.buy = { id: data.buy, buyParts: data.buyParts === true }
     if (Number.isInteger(data.sell) && items[data.sell]) cmd.sell = data.sell
+    if (data.undo === true) cmd.undo = true
+    const use = data.useItem
+    if (h.puppetId == null && Number.isInteger(use?.slot) && items[h.items[use.slot]]?.active &&
+        Number.isFinite(use.x) && Number.isFinite(use.y)) {
+      cmd.useItem = { slot: use.slot, id: h.items[use.slot], x: clamp(use.x, map.size * 2), y: clamp(use.y, map.size * 2) }
+    }
     const next = data.trinket
     if (typeof next === 'string' && next !== h.trinket && Object.hasOwn(trinkets, next) &&
         h.level >= trinkets[next].level && canShop(h)) {
-      h.wardCd = h.wardCd / trinkets[h.trinket].cooldown * trinkets[next].cooldown
-      h.trinket = next
+      vision.swapTrinket(this, h, next)
       // A queued aim belongs to the old item. Already deployed wards live on.
       cmd.ward = null
     }
-    if (!h.hp) return
+    if (!h.hp || h.backlash) return
+    if (h.type === 9) {
+      if (data.mask !== undefined) chooseMask(this, h, data.mask)
+      if (h.puppetId != null && data.recall === true) {
+        const p = h._puppet
+        if (p.stun || p.airborne || p.untargetable) return
+        dismiss(this, h)
+      }
+    }
+    this.control(h.puppetId == null ? h : h._puppet, data)
+  }
+
+  control(h, data) {
+    const cmd = h._input
     if (data.stop === true || data.recall === true) {
       cancelAttack(h)
       Object.assign(cmd, freshInput(), {
@@ -423,6 +332,7 @@ export class Simulation {
         tapUntil: 0,
         moveTo: null,
         ward: null,
+        lamp: null,
         target: null,
       })
       if (data.stop) h.recall = 0
@@ -455,7 +365,7 @@ export class Simulation {
     if (data.attack === false) cmd.target = null
     if (hasPriority) cmd.priority = data.priority
     const point = data.ward
-    if (!h.wardCd && !h.airborne && !h.stun && !h.untargetable &&
+    if (h.owner == null && !h.wardCd && !h.airborne && !h.stun && !h.untargetable &&
         Number.isFinite(point?.x) && Number.isFinite(point?.y)) {
       cancelPursuit(cmd)
       cmd.ward = { x: clamp(point.x, map.size * 2), y: clamp(point.y, map.size * 2) }
@@ -466,7 +376,7 @@ export class Simulation {
       s &&
       Number.isInteger(s.skill) &&
       s.skill >= 0 &&
-      s.skill < h.cd.length &&
+      s.skill < (h.owner == null ? h.cd.length : 4) &&
       !h.airborne &&
       (!h.stun || skillFor(h, s.skill).dispel) &&
       Number.isFinite(aim.x) &&
@@ -480,14 +390,29 @@ export class Simulation {
       const order = { x: clamp(aim.x, limit), y: clamp(aim.y, limit), ground: !!s.ground }
       order.second = early || !!def.second
       if (early) order.hitBy = this.time + castBuffer
+      if (h.type === 5 && s.skill === 1 && Number.isSafeInteger(s.lampCast) && s.lampCast > 0 &&
+          (order.ground || order.x || order.y)) {
+        order.lampCast = s.lampCast
+        order.until = this.time + 0.4
+        cmd.lamp = order
+      }
       if (def.target && !h.bot) {
         const point = order.ground ? order : order.x || order.y ? { x: h.x + order.x, y: h.y + order.y } : null
-        const pending = cmd.ward && h.trinket === 'ward' ? { id: h.id, ...wardLocation(h, cmd.ward) } : null
-        const unit = resolveTarget(this, h, def, s.target, point, pending)
-        if (!canTargetSpell(h, def, unit) || !this.visible(h.team, unit)) return
         if ((s.skill < 4 && !h.ranks[s.skill]) || h.mana < manaCost(h, s.skill)) return
-        order.target = unit.id
-        order.chase = !inside(unit, h, def.range)
+        if (s.lampCast != null) {
+          // E and Q may arrive before a single tick. Only the matching E
+          // can supply a target, even if an enemy stands on the same spot.
+          if (def.target !== 'shot' || !order.ground || s.target != null ||
+              cmd.lamp?.lampCast !== s.lampCast || this.time > cmd.lamp.until) return
+          order.placement = cmd.lamp
+          order.chase = s.chase === true
+        } else {
+          const pending = cmd.ward && h.trinket === 'ward' ? { id: h.nextWardId, ...wardLocation(h, cmd.ward) } : null
+          const unit = resolveTarget(this, h, def, s.target, point, pending)
+          if (!canTargetSpell(h, def, unit) || !this.visible(h.team, unit)) return
+          order.target = unit.id
+          order.chase = !inside(unit, h, def.range)
+        }
         if (order.chase) {
           // An in-range cast or tap leaves the player's current move intact.
           // Do not take it over if the target just crossed the edge in transit.
@@ -516,9 +441,10 @@ export class Simulation {
       this.reveals.push({ team: target.team, x, y, brush, until: this.time + brushReveal.duration })
     }
     this.emit('attack', { src: source.id, target: target.id, x, y, tx: target.x, ty: target.y, flight,
+      puppet: isDoll(source) || undefined,
       // Structures are public even when they outrange the victim's vision.
       targetTeam: structure(source) ? target.team : undefined,
-      empowered: source.empower ? true : undefined })
+      empowered: source.empower || source.kiteEmpower ? true : undefined })
   }
 
   reveal(team, { x, y }, radius, seconds) {
@@ -536,7 +462,8 @@ export class Simulation {
     for (const unit of this.units) {
       if (unit.team !== team || unit.kind === 'keg') continue
       // A scout remains in the field even while its owner is waiting to respawn.
-      if (unit.ward && observes(unit.ward, p, ward.radius, brush)) return true
+      if (unit.kind === 'hero' && vision.wardSight(unit, p, brush)) return true
+      if (unit.kite && observes(unit.kite, p, 4, brush)) return true
       if (unit.hp && observes(unit, p, visionRadius(unit), brush)) return true
     }
     return false
@@ -544,23 +471,49 @@ export class Simulation {
 
   visible(team, unit) {
     if (!unit || unit.hp <= 0) return false
-    if (team === unit.team || structure(unit)) return true
-    if (this.heroes.some(h => h.team === team && h.type === 6 &&
-      (h.qTarget === unit.id || h._echo.includes(unit)))) return true
+    if (team === unit.team || structure(unit) || unit.backlash || unit.gear?.focusedUntil > this.time) return true
+    if (unit.kind === 'ward') return vision.wardVisible(this, team, unit.eye)
+    for (const seat of this.heroes) {
+      if (seat.team !== team) continue
+      const h = seat._puppet ?? seat
+      if (h.type === 6 && (h.qTarget === unit.id || h._echo.includes(unit))) return true
+    }
     return this.inSight(team, unit)
   }
 
-  shield(unit, amount, duration) {
-    if (!unit.hp || structure(unit)) return
-    unit.shield = Math.max(unit.shield, Math.round(amount))
-    unit._shieldTime = Math.max(unit._shieldTime, duration)
+  refresh(h) {
+    recalculate(h)
   }
 
-  slow(unit, fraction, duration) {
-    if (!unit.hp || unit.untargetable || structure(unit) || epic(unit.type)) return
-    unit._fixedSlow = Math.max(unit._slowTime ? unit._fixedSlow : 0, fraction)
-    unit._slow = Math.max(unit._fixedSlow, unit.tideSlow || 0)
-    unit._slowTime = Math.max(unit._slowTime, unit.buffs?.cleanse ? duration * 0.35 : duration)
+  shieldAmount(source, target, amount, type) {
+    const cut = type === 'magic' ? 0 : target.gear?.shieldCut || 0
+    return amount * (1 + (source.gearStats?.healPower || 0)) * received(target) * (1 - cut)
+  }
+
+  shield(unit, amount, duration, source = unit, chained = false) {
+    if (!unit.hp || structure(unit)) return
+    unit.shield = Math.max(unit.shield, Math.round(this.shieldAmount(source, unit, amount)))
+    unit._shieldTime = Math.max(unit._shieldTime, duration)
+    if (!chained) onAid(this, source, unit, amount, 'shield')
+  }
+
+  slow(unit, fraction, duration, source, decay = false) {
+    if (!unit.hp || unit.untargetable || structure(unit) || epic(unit.type) || defense.justBlocked(this, source, unit)) return
+    fraction *= 1 - (unit.gearStats?.slowResist || 0)
+    duration *= 1 - (unit.gearStats?.tenacity || 0)
+    if (unit.buffs?.cleanse) duration *= 0.35
+    onControl(this, source, unit, false)
+    if (decay) {
+      unit.tideSlow = fraction
+      unit._decay = fraction / duration
+    } else {
+      // A fresh slow after a cleanse must not bring the ring marker back.
+      if (!unit._slowTime) unit._ringSlowUntil = 0
+      unit._fixedSlow = Math.max(unit._slowTime ? unit._fixedSlow : 0, fraction)
+      unit._slowTime = Math.max(unit._slowTime, duration)
+    }
+    unit._slow = Math.max(unit._slowTime ? unit._fixedSlow : 0, unit.tideSlow || 0)
+    if (fraction > 0) return duration
   }
 
   haste(unit, fraction, duration) {
@@ -570,8 +523,18 @@ export class Simulation {
     recalculate(unit)
   }
 
-  stun(unit, duration) {
-    if (!unit.hp || unit.untargetable || structure(unit) || epic(unit.type)) return
+  root(unit, duration, source) {
+    duration *= (1 - (unit.gearStats?.tenacity || 0)) * (unit.buffs?.cleanse ? 0.35 : 1)
+    onControl(this, source, unit, true)
+    unit.root = Math.max(unit.root, duration)
+    unit._rootUntil = this.time + unit.root
+    if (unit.kind === 'hero') unit.recall = 0
+  }
+
+  stun(unit, duration, source) {
+    if (!unit.hp || unit.untargetable || structure(unit) || epic(unit.type) || defense.justBlocked(this, source, unit)) return
+    duration *= 1 - (unit.gearStats?.tenacity || 0)
+    onControl(this, source, unit, true)
     unit.stun = Math.max(unit.stun, unit.buffs?.cleanse ? duration * 0.35 : duration)
     if (unit.kind === 'hero') {
       unit.recall = 0
@@ -583,25 +546,53 @@ export class Simulation {
     }
   }
 
-  heal(source, target, amount) {
+  // Overheal effects need the same modified amount before the max-HP cap.
+  healAmount(source, target, amount) {
+    const multiplier = (1 + (source.gearStats?.healPower || 0)) * received(target) * (wounded(target) ? 0.6 : 1)
+    return Math.round(amount * multiplier)
+  }
+
+  heal(source, target, amount, chained = false) {
     if (target.hp <= 0 || structure(target) || !(amount > 0)) return 0
-    const value = Math.min(Math.round(target.buffs?.ignite ? amount * 0.6 : amount), target.maxHp - target.hp)
+    const value = Math.min(this.healAmount(source, target, amount), target.maxHp - target.hp)
     if (value > 0) {
       target.hp += value
       this.emit('heal', { src: source.id, target: target.id, x: target.x, y: target.y, value })
     }
+    if (!chained) onAid(this, source, target, amount, 'heal')
     return value
   }
 
-  damage(source, target, amount, trueDamage = false, penetration = 0) {
-    if (this.winner !== null || target.hp <= 0 || target.locked || target.untargetable || target.kind === 'keg' || !(amount > 0)) return 0
+  itemDamage(source, target, amount, type = 'physical', maskDamage) {
+    return this.damage(source, target, amount, type === 'true', 0, { kind: 'item', type, maskDamage })
+  }
+
+  damage(source, target, amount, trueDamage = false, penetration = 0, ctx) {
+    if (this.winner !== null || target.hp <= 0 || target.locked || target.untargetable ||
+        target.gear?.reviveUntil || target.kind === 'keg' || !(amount > 0)) return 0
+    ctx ??= { kind: source.kind === 'hero' ? 'other' : 'attack', type: trueDamage ? 'true' : 'physical' }
+    ctx.before = target.hp
+    ctx.raw = amount
+    if (source.kind === 'hero') source._undo.length = 0
     if (target.kind === 'hero') {
-      target.recall = 0
+      if (ctx.kind === 'spell' && defense.blockSpell(this, source, target)) return 0
+      target._undo.length = 0
+      if (ctx.kind !== 'bleed') target.recall = 0
       target._combat = this.time
       if (source.kind === 'hero') {
         source._combat = this.time
-        target._hitBy.delete(source.id)
-        target._hitBy.set(source.id, this.time)
+        for (const unit of [source, target]) {
+          if (this.time - unit.fightLast >= 5) unit.fightStart = this.time
+          unit.fightLast = this.time
+        }
+        const playerId = source.owner ?? source.id
+        target._hitBy.delete(playerId)
+        target._hitBy.set(playerId, this.time)
+        if (source.owner != null) {
+          const owner = this.byId.get(source.owner)
+          owner._combat = this.time
+          owner._undo.length = 0
+        }
         for (const s of this.structures) {
           if (s.kind === 'tower' && s.team === target.team && s.hp && !source.untargetable && near(s, source, s.range + source.r)) {
             s._focus = source.id
@@ -613,14 +604,19 @@ export class Simulation {
       target._aggro = this.time + 5
       target.target = source.id
     }
-    const armor = (target.armor || 0) * (target.buffs?.fracture ? 0.6 : 1)
-    if (!trueDamage) amount *= (source.buffs?.exhaust ? 0.65 : 1) * (1 - armor * (1 - penetration))
-    const strike = Math.max(1, Math.round(amount))
+    amount = damageAmount(this, source, target, amount, penetration, ctx)
+    if (target.kiteField && !trueDamage) amount *= 1 - heroes[8].skills[2].reduction[target.ranks[2] - 1]
+    amount *= ctx.maskDamage ?? source.maskDamage ?? 1
+    if (target.maskTime) amount *= Math.max(1.4, 2 - Math.floor(target.ownerBonusHp / 80) * 0.02)
+    const strike = amount > 0 ? Math.max(1, Math.round(amount)) : 0
     const guard = target.field ? blockStarHit(target, strike) : 0
-    const absorbed = Math.min(guard + target.shield, strike)
-    target.shield -= absorbed - guard
+    const barriers = target.kind === 'hero' ? defense.absorb(target, ctx.type, strike - guard) : 0
+    const covered = Math.min(target.shield, strike - guard - barriers)
+    target.shield -= covered
+    const absorbed = covered + guard + barriers
     // Keep reporting full hits on the practice target, including at one health.
-    const value = target.dummy ? strike - absorbed : Math.min(target.hp, strike - absorbed)
+    let value = target.dummy ? strike - absorbed : Math.min(target.hp, strike - absorbed)
+    if (source.kind === 'hero') value = execute(source, target, value)
     target.hp = target.dummy ? Math.max(1, target.hp - value) : target.hp - value
     const fields = {
       src: source.id,
@@ -632,8 +628,24 @@ export class Simulation {
       targetType: target.type,
     }
     // A projectile can outlive its source in byId.
-    this.emit('damage', { ...fields, value, absorbed }, source)
-    if (!target.hp) this.death(source, target, fields)
+    const hit = { ...fields, value, absorbed }
+    if (source.type === 7 && ctx.kind === 'spell' && ctx.slot === 3) hit.skill = ctx.slot
+    if (source.type === 5) {
+      if (ctx.kind === 'attack' && ctx.slot === 0) hit.skill = 0
+      if (ctx.kind === 'spell' && (ctx.slot === 1 || ctx.slot === 2)) hit.skill = ctx.slot
+      if (ctx.kind === 'spell' && ctx.burn) hit.skill = -1
+    }
+    this.emit('damage', hit, source)
+    // An on-hit effect may itself deal lethal damage. Only its own packet earns the kill.
+    const fatal = !target.hp && !(target.kind === 'hero' && target.owner == null && source.kind !== 'core' && defense.revive(this, target))
+    onDamage(this, source, target, value, ctx)
+    vamp(this, source, target, value, ctx)
+    if (fatal) {
+      if (target.kind === 'hero' && target.owner != null) dismiss(this, this.byId.get(target.owner), true)
+      else if (source.kind === 'hero' && source.owner != null)
+        this.death(this.byId.get(source.owner), target, { ...fields, src: source.owner })
+      else this.death(source, target, fields)
+    }
     return value
   }
 
@@ -646,14 +658,15 @@ export class Simulation {
       h.nextXp = xpFor(++h.level)
       if (h.level === maxLevel) h.xp = 0
       h.points++
+      progression.level(this, h)
       train(h)
       recalculate(h)
     }
   }
 
   death(source, target, fields) {
-    const farm = target.kind === 'monster' ? camps[target.type] : troops[target.type]
-    this.emit('death', { ...fields, gold: source.kind === 'hero' ? farm?.gold : undefined }, source)
+    const farm = target.kind === 'monster' || target.kind === 'minion'
+    this.emit('death', { ...fields, gold: source.kind === 'hero' && farm ? target.gold : undefined }, source)
     if (target.kind === 'hero') {
       cancelAttack(target)
       target._castLock = 0
@@ -661,9 +674,12 @@ export class Simulation {
       target._windup = null
       if (target.type === 6) resetTide(target)
       if (target.type === 7) resetStars(target)
+      if (target.type === 8) resetKite(target, true)
+      if (target.type === 9) resetSilk(this, target)
       delete target.buffs.fracture
       target._bladeUntil = 0
       target._life++
+      onDeath(this, target)
       target.d++
       target._diedAt = this.time
       target.respawn = Math.min(31, 5 + target.level + Math.floor(this.time / 44))
@@ -697,9 +713,11 @@ export class Simulation {
         const gap = clamp(killer.level - target.level, 4)
         gold = 145 + bounty - gap * 23
         killer.gold += gold
+        onKill(this, killer, target)
         for (const [id] of attackers.slice(1)) {
           const assistant = this.byId.get(id)
           assistant.a++
+          onKill(this, assistant, target, true)
           assistant.gold += 65 - gap * 10
         }
       }
@@ -720,6 +738,7 @@ export class Simulation {
       }, credited)
       return
     }
+    onKill(this, source, target)
     if (structure(target)) {
       this.emit('tower', fields)
       if (target.kind !== 'inhibitor') {
@@ -729,7 +748,8 @@ export class Simulation {
       return
     }
     if (target.kind === 'monster') {
-      const { gold, respawn } = camps[target.type]
+      const { respawn } = camps[target.type]
+      const { gold } = target
       shareMonsterXp(this, source, target)
       if (source.kind === 'hero') source.cs++
       const isBoss = epic(target.type)
@@ -749,13 +769,13 @@ export class Simulation {
       return
     }
     shareMinionXp(this, source, target)
-    const def = troops[target.type]
+    if (sharedLastHit(this, source, target)) return
     for (const h of this.heroes) {
       if (h.team !== source.team) continue
       if (h === source) {
         h.cs++
-        h.gold += def.gold
-      } else if (h.hp && near(h, target, 14)) h.gold += 5
+        h.gold += target.gold
+      } else if (h.hp && near(h, target, 14)) h.gold += 2
     }
   }
 
@@ -776,7 +796,7 @@ export class Simulation {
       if (target.kind === 'hero') amount *= (1 + 0.25 * u._ramp) * (1 + Math.min(0.45, this.time / 800))
       if (target.kind === 'minion') amount = towerHit(u, target)
       this.after(flight, () => {
-        if (target._life === life) this.damage(u, target, amount)
+        if (target._life === life) this.damage(u, target, amount, target.kind === 'minion')
       })
       return
     }
@@ -805,21 +825,18 @@ export class Simulation {
     this.walk(u, dx * step, dy * step)
   }
 
-  buy(h, i) {
-    const item = items[i]
-    if (!canShop(h) || !item || h.items.length >= 6 || h.items.includes(i) || h.gold < item.cost) return
-    h.gold -= item.cost
-    h.items.push(i)
+  buy(h, i, { automatic = false, buyParts = false } = {}) {
+    if (!canShop(h)) return
+    const bought = buyItem(h, i) ? [i] : buyParts ? buyComponents(h, i) : []
+    if (!bought.length) return
+    if (!automatic && !h.bot) h.auto = h._humanAuto = false
     recalculate(h)
-    this.emit('buy', { src: h.id, x: h.x, y: h.y, value: i })
+    for (const value of bought) this.emit('buy', { src: h.id, x: h.x, y: h.y, value })
   }
 
   sell(h, i) {
-    if (!canShop(h) || !h.items.includes(i)) return
-    if (items[i].spellblade) h._bladeUntil = 0
-    h.items.splice(h.items.indexOf(i), 1)
+    if (!canShop(h) || !sellItem(h, i)) return
     h.auto = h._humanAuto = false
-    h.gold += salePrice(i)
     recalculate(h)
     this.emit('sell', { src: h.id, x: h.x, y: h.y, value: i })
   }
@@ -830,7 +847,7 @@ export class Simulation {
       score = Infinity
     for (const u of this.units) {
       if (u.team === h.team || !u.hp || u.locked || u.untargetable || u.kind === 'keg') continue
-      const distance = Math.sqrt(dist2(h, u)) - u.r
+      const distance = Math.sqrt(attackDistanceSq(h, u)) - u.r
       if (distance > range + (chase ? 3.5 : 0) || !this.visible(h.team, u)) continue
       const group = structure(u) ? 'tower' : u.kind === 'hero' ? 'hero' : 'minion'
       const rank = group === priority ? 0 : group === 'hero' ? 1 : group === 'minion' ? 2 : 3
@@ -843,7 +860,7 @@ export class Simulation {
     return best
   }
 
-  updateHero(h, dt) {
+  tickStatus(h, dt) {
     for (const key in h.buffs) {
       h.buffs[key] = remaining(h.buffs[key], dt)
       if (!h.buffs[key]) {
@@ -860,22 +877,35 @@ export class Simulation {
     }
     if (h.type === 5) tickArtisan(h, dt)
     h._castLock = remaining(h._castLock, dt)
-    h.wardCd = remaining(h.wardCd, dt)
-    h.sweep = remaining(h.sweep, dt)
-    if (h.far && h.far.until <= this.time + 1e-7) h.far = null
+  }
+
+  updateHero(h, dt) {
+    this.tickStatus(h, dt)
     const cmd = h._input
+    if (!canShop(h)) h._undo.length = 0
+    if (cmd.undo) {
+      if (canShop(h) && undoItem(h)) {
+        h.auto = h._humanAuto = false
+        recalculate(h)
+      }
+      delete cmd.undo
+    }
     if (cmd.sell !== undefined) {
       this.sell(h, cmd.sell)
       delete cmd.sell
     }
     if (cmd.buy !== undefined) {
-      this.buy(h, cmd.buy)
+      this.buy(h, cmd.buy.id, cmd.buy)
       delete cmd.buy
-    } else if (h.auto && canShop(h) && h.items.length < 6 && this.frame % 5 === h.id % 5) {
-      this.buy(
-        h,
-        recommend(h.type).find((i) => !h.items.includes(i)),
-      )
+    } else if (h.auto && canShop(h) && this.frame % 5 === h.id % 5) {
+      const id = nextPurchase(h)
+      if (id != null) this.buy(h, id, { automatic: true })
+    }
+    tickEquipment(this, h, dt, inFountain(h))
+    if (cmd.useItem) {
+      const use = cmd.useItem
+      delete cmd.useItem
+      if (h.items[use.slot] === use.id) useItem(this, h, use.slot, use)
     }
     if (!h.hp) {
       h.respawn = remaining(h.respawn, dt)
@@ -891,25 +921,39 @@ export class Simulation {
     }
     const fountain = inFountain(h) && !heroes[h.type].energy
     h.mana = Math.min(h.maxMana, h.mana + (fountain ? h.maxMana * 0.35 : h.manaRegen) * dt)
+    if (h._puppet) {
+      const p = h._puppet
+      this.tickStatus(p, dt)
+      if (isDoll(p)) {
+        p.level = h.level
+        p.ownerBonusHp = h.maxHp - h.baseHp
+        p.mana = h.mana
+      } else {
+        p.mana = Math.min(p.maxMana, p.mana + p.manaRegen * dt)
+      }
+      tickPuppetEquipment(this, p, dt)
+      if (near(p, map.spawns[1 - h.team], map.fountainRadius))
+        this.damage(this.cores[1 - h.team], p, p.maxHp * 0.65 * dt, true)
+    }
+    if (h.bot && !h.dummy && (this.frame - h.id) % decisionFrames[h.difficulty] === 0 &&
+        (h.puppetId != null || (!h.airborne && !h.untargetable))) this.input(h.id, think(this, h))
+    if (!h.backlash) this.act(h.puppetId == null ? h : h._puppet, dt)
+  }
+
+  act(h, dt) {
+    const cmd = h._input
     if (h.dummy || h.airborne || h.untargetable) {
       cmd.recall = false
       return
     }
-    if (h.bot && (this.frame - h.id) % decisionFrames[h.difficulty] === 0) this.input(h.id, think(this, h))
     const { priority, casts, ward: location } = cmd
     if (cmd.recall && !h.recall && !h.stun && !h.root && !h._dash && !h._windup) h.recall = 4
     cmd.recall = false
     cmd.ward = null
-    if (location && !h.wardCd && !h.stun) {
-      const item = trinkets[h.trinket]
-      if (h.trinket === 'ward') h.ward = { id: h.id, ...wardLocation(h, location), remaining: item.duration }
-      if (h.trinket === 'sweep') h.sweep = item.duration
-      if (h.trinket === 'far') h.far = this.reveal(h.team, farLocation(h, location), item.radius, item.duration)
-      h.wardCd = item.cooldown
-    }
+    if (location && !h.wardCd && !h.stun) vision.useTrinket(this, h, location)
     // A chase carries movement and a target in one order. Drop both before
     // walking so stale packets cannot carry the attacker into hidden brush.
-    const chosen = cmd.target != null ? this.byId.get(cmd.target) : null
+    const chosen = cmd.target < 0 ? vision.wardTarget(this, h, cmd.target) : this.byId.get(cmd.target)
     if (cmd.target != null && (!chosen || chosen.locked || !canAttack(h, chosen) || !this.visible(h.team, chosen))) {
       cmd.target = null
       cmd.attack = false
@@ -922,17 +966,24 @@ export class Simulation {
     h.target = null
     if (h.stun) {
       // Only dispels survive stun. Hero skills still reserve their cast time.
-      for (const slot of casts.keys()) {
+      for (const [slot, aim] of casts) {
         if (h.cd[slot] || (slot < 4 && h._castLock)) continue
         casts.delete(slot)
-        if (cast(this, h, slot) && slot < 4) h._castLock = castTime(h.type, slot)
+        const dx = aim.ground ? aim.x - h.x : aim.x
+        const dy = aim.ground ? aim.y - h.y : aim.y
+        if (cast(this, h, slot, dx, dy, !aim.ground) && slot < 4) h._castLock = castTime(h.type, slot)
       }
+      return
+    }
+    if (h.binding) {
+      this.castOrders(h, dt, aimTarget)
       return
     }
     if (moving || attacking || casts.size || location) h.recall = 0
     if (h.recall) {
       h.recall = remaining(h.recall, dt)
       if (!h.recall) {
+        h.gear.recalledAt = this.time
         this.emit('recall', { src: h.id, x: h.x, y: h.y })
         Object.assign(h, spawnPoint(h.id))
       }
@@ -946,13 +997,13 @@ export class Simulation {
     })
     if (castFirst && this.castOrders(h, dt, aimTarget)) return
     const chase = !h.bot && cmd.target != null && attacking
-    const inRange = cmd.target != null && inside(chosen, h, h.range + rangeTolerance)
+    const inRange = cmd.target != null && attackDistanceSq(h, chosen) <= (h.range + chosen.r + rangeTolerance) ** 2
     // A joystick retreat can cross the range boundary in this very step.
     const tap = moving && attacking && cmd.target == null && !h.attackCd && !h._castLock &&
       this.heroTarget(h, priority, false)
     // Cast recovery reserves the next attack, never a ground move. A movement
     // order can already turn the hero while the released effect travels.
-    if (moving && !h._swing && !tap && !(inRange && (chase || !h.attackCd)) && !h._dash && !h.root && !h._windup) {
+    if (moving && !h._swing && !tap && !(inRange && (chase || !h.attackCd)) && !h._dash && !h._kiteFlight && !h.root && !h._windup) {
       // Follow live positions on open ground. Leave detours to the route
       // supplied by the client, and never walk through a target on cooldown.
       if (chase && clearLine(h, chosen, h.r)) this.approach(h, chosen, dt, h.range + chosen.r)
@@ -968,13 +1019,13 @@ export class Simulation {
     if (!attacking) return
     if (!h.attackCd) cmd.tapUntil = 0
     if (cmd.target != null) {
-      if (inside(chosen, h, h.range + rangeTolerance)) beginAttack(this, h, chosen)
+      if (attackDistanceSq(h, chosen) <= (h.range + chosen.r + rangeTolerance) ** 2) beginAttack(this, h, chosen)
       return
     }
     const target = tap || this.heroTarget(h, priority, !moving)
     if (!target) return
-    if (inside(target, h, h.range + rangeTolerance)) beginAttack(this, h, target)
-    else if (!h.root) this.approach(h, target, dt)
+    if (attackDistanceSq(h, target) <= (h.range + target.r + rangeTolerance) ** 2) beginAttack(this, h, target)
+    else if (!h.root && !h._kiteFlight) this.approach(h, target, dt)
   }
 
   castOrders(h, dt, aimTarget) {
@@ -994,6 +1045,16 @@ export class Simulation {
       if (aim.second !== !!def.second) {
         casts.delete(skill)
         continue
+      }
+      if (aim.placement) {
+        if (casts.get(1) === aim.placement) continue
+        const lamp = this.byId.get(aim.placement.lampId)
+        if (!lamp || !inside(lamp, aim, def.radius)) {
+          casts.delete(skill)
+          continue
+        }
+        aim.target = lamp.id
+        delete aim.placement
       }
       // Losing sight cancels the original lock even partway through a dash,
       // before another hero ability is allowed to start.
@@ -1024,10 +1085,11 @@ export class Simulation {
       const success = cast(this, h, skill, dx, dy, !aim.ground, aim.target)
       h.target = null
       if (!success) continue
+      if (aim.lampCast != null) aim.lampId = h.lastLamp
       // Only a movement summoner spell interrupts a basic attack.
       if (skill >= 4 && !def.blink) return false
       cancelAttack(h)
-      if (skill < 4) h._castLock = castTime(h.type, skill, def.second)
+      if (skill < 4) h._castLock = castTime(h.type, skill, def.second, isDoll(h))
       return true
     }
     return false
@@ -1039,11 +1101,11 @@ export class Simulation {
     if (!target?.hp || !near(u.home, target, 12) || !near(u, u.home, 8.5) || u._aggro <= this.time) {
       u.target = null
       u.hp = Math.min(u.maxHp, u.hp + Math.ceil(dt * 0.17 * u.maxHp))
-      if (!near(u, u.home, 0.05)) this.approach(u, u.home, dt)
+      if (!u.root && !near(u, u.home, 0.05)) this.approach(u, u.home, dt)
       return
     }
     if (near(u, target, u.range + target.r)) this.attack(u, target)
-    else this.approach(u, target, dt)
+    else if (!u.root) this.approach(u, target, dt)
   }
 
   updateTower(s) {
@@ -1106,6 +1168,7 @@ export class Simulation {
     }
     if (disabled) return
     if (inRange) minionAttack(this, u, target)
+    else if (u.root) return
     else if (target) this.approach(u, target, dt)
     else marchMinion(this, u, dt)
   }
@@ -1125,7 +1188,7 @@ export class Simulation {
       const r = (u.r + other.r) * (building ? 0.92 : soldiers ? 1.05 : 0.86)
       const d2 = dist2(u, other)
       if (d2 >= r * r) continue
-      if (!building && (u.buffs?.ghost || other.buffs?.ghost || ghosted(u, this.time) || ghosted(other, this.time))) continue
+      if (!building && (u.items?.includes(3046) || other.items?.includes(3046) || u.buffs?.ghost || other.buffs?.ghost || ghosted(u, this.time) || ghosted(other, this.time))) continue
       const d = Math.sqrt(d2)
       const x = d ? (u.x - other.x) / d : u.id < other.id ? 1 : -1
       const y = d ? (u.y - other.y) / d : 0
@@ -1148,6 +1211,8 @@ export class Simulation {
     this.time = Math.round((this.time + dt) * 1000) / 1000
     if (this.reveals.length) this.reveals = this.reveals.filter((r) => r.until > this.time + 1e-7)
     this.frame++
+    const actors = this.units.filter(u => u.kind === 'hero' && (u.owner == null || u.hp))
+    for (const h of actors) h.now = this.time
     if (this.time >= this.nextWave) this.spawnWave()
     if (Math.floor(this.time) !== second) {
       for (const h of this.heroes) h.gold += 3
@@ -1155,10 +1220,7 @@ export class Simulation {
     for (const u of this.units) {
       if (u.kind === 'hero') u._attackOvershoot = u.attackCd > 0 ? Math.max(0, dt - u.attackCd) : 0
       u.attackCd = remaining(u.attackCd, dt)
-      if (u.ward) {
-        u.ward.remaining = remaining(u.ward.remaining, dt)
-        if (!u.ward.remaining) u.ward = null
-      }
+      if (u.kind === 'hero' && u.owner == null) vision.tickTrinket(this, u, dt)
       u.stun = remaining(u.stun, dt)
       u.airborne = remaining(u.airborne, dt)
       u._shieldTime = remaining(u._shieldTime, dt)
@@ -1168,11 +1230,14 @@ export class Simulation {
       u._slow = Math.max(u._slowTime ? u._fixedSlow : 0, u.tideSlow || 0)
     }
     tickKicks(this, dt)
-    for (const h of this.heroes) {
+    for (const h of actors) {
       for (let i = 0; i < h.cd.length; i++) h.cd[i] = remaining(h.cd[i], dt)
       if (h.type === 6 && h.hp) tickTide(this, h, dt)
+      if (h.type === 8) tickKite(this, h, dt)
       if (h.type === 7 && h.hp) tickStars(this, h, dt)
+      else h.untargetable = remaining(h.untargetable, dt)
     }
+    for (const h of this.heroes) if (h.type === 9) tickSilk(this, h, dt)
     tickKegs(this)
     for (let i = this.timers.length - 1; i >= 0; i--) {
       if (this.timers[i].time > this.time + 1e-7) continue
@@ -1181,7 +1246,7 @@ export class Simulation {
     }
     // The release frame belongs to both casts. Consume instant orders while
     // the windup still holds the hero, then free the slot for a buffered cast.
-    for (const h of this.heroes) {
+    for (const h of actors) {
       if (!h._windup || h._windup.until > this.time + 1e-7) continue
       if (!h.airborne && h._input.casts.size) this.castOrders(h, dt, h._input.target)
       const { release } = h._windup
@@ -1200,22 +1265,12 @@ export class Simulation {
       } else if (inFountain(h)) {
         h.hp = Math.min(h.maxHp, h.hp + Math.ceil(h.maxHp * 0.25 * dt))
       } else if (near(h, map.spawns[1 - h.team], map.fountainRadius)) {
-        this.damage(this.cores[1 - h.team], h, h.maxHp * 0.65 * dt)
-      } else if (this.time - h._combat > 5 && this.frame % 5 === 0) {
-        h.hp = Math.min(h.maxHp, h.hp + Math.ceil(h.maxHp * 0.0025))
+        this.damage(this.cores[1 - h.team], h, h.maxHp * 0.65 * dt, true)
       }
     }
     // Scan after both teams have placed wards and moved, regardless of seat order.
-    for (const h of this.heroes) {
-      if (h.root) h.root = Math.max(0, round(h._rootUntil - this.time))
-      if (!h.sweep) continue
-      for (const owner of this.heroes) {
-        if (owner.team === h.team || !owner.ward || !near(h, owner.ward, trinkets.sweep.radius)) continue
-        const { x, y } = owner.ward
-        owner.ward = null
-        this.emit('sweep', { src: h.id, x, y })
-      }
-    }
+    for (const u of this.units) if (u.root) u.root = Math.max(0, round(u._rootUntil - this.time))
+    vision.scanWards(this)
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[reverse ? this.units.length - 1 - i : i]
       if (!u.hp) continue
@@ -1226,20 +1281,21 @@ export class Simulation {
       if (u.kind === 'monster' && !u.stun && !u.airborne) this.updateMonster(u, dt)
     }
     this.units = this.units.filter((u) => {
-      if (u.hp && !structure(u) && u.kind !== 'keg' && !u.recall && !u.airborne && !u.untargetable && !u._dash && !u.root) this.separate(u)
-      if (u.hp || u.kind === 'hero') return true
+      if (u.hp && !structure(u) && u.kind !== 'keg' && !u.recall && !u.airborne && !u.untargetable && !u._dash && !u._kiteFlight && !u.root) this.separate(u)
+      if (u.hp || (u.kind === 'hero' && u.owner == null)) return true
       this.byId.delete(u.id)
       return false
     })
+    for (const h of actors) if (h.kite) syncKite(this, h)
   }
 
   snapshot(team) {
     const units = []
-    const wards = []
+    const wards = vision.wardSnapshot(this, team)
     for (const u of this.units) {
-      if (u.team === team && u.ward) wards.push({ ...u.ward, remaining: round(u.ward.remaining) })
       const hidden = u.team !== team && !this.visible(team, u)
-      if (hidden && u.kind !== 'hero') continue
+      if (hidden && (u.kind !== 'hero' || u.owner != null)) continue
+      if (u.kind === 'hero' && u.owner != null && !u.hp) continue
       const state = {
         id: u.id,
         kind: u.kind,
@@ -1260,21 +1316,50 @@ export class Simulation {
         root: !hidden && u.root ? round(u.root) : undefined,
         tideMark: !hidden ? u.tideMark : undefined,
         tideSlow: !hidden && u.tideSlow ? round(u.tideSlow) : undefined,
+        ringSlow: !hidden && u.hp && u._slowTime && u._ringSlowUntil > this.time
+          ? round(Math.min(u._slowTime, u._ringSlowUntil - this.time)) : undefined,
+      }
+      if (u.kind === 'minion' || u.kind === 'monster' || u.kind === 'hero') {
+        state.level = u.level
+        state.armor = round(resistance(u, false))
+        state.mr = round(resistance(u, true))
+        state.atk = round(u.atk)
+        state.interval = Math.round(u.interval * 10000) / 10000
       }
       if (u.kind === 'keg') {
-        Object.assign(state, { owner: u.owner, born: u.born, decay: u.decay, nextDecay: u.nextDecay, expires: u.expires })
+        Object.assign(state, { owner: u.owner, born: u.born, decay: u.decay, nextDecay: u.nextDecay, expires: u.expires, lit: u.lit })
       }
       if (u.kind === 'hero') {
-        if (u.type === 7) {
-          // The fixed markers have their own visibility after the caster leaves.
+        if (u.owner != null) {
+          Object.assign(state, { owner: u.owner, binding: round(u.binding), maskTime: round(u.maskTime) })
+          if (u.team === team) Object.assign(state, {
+            leash: round(u.leash), ownerBonusHp: u.ownerBonusHp, maskDamage: u.maskDamage,
+          })
+          if (isDoll(u)) state.recast = u.recast.map(round)
+        } else if (u.type === 9 && u.team === team) Object.assign(state, {
+          puppetId: u.puppetId, maskTarget: u.maskTarget, shards: u.shards, backlash: round(u.backlash),
+        })
+        if (u.type === 7 || u.type === 8) {
+          // The double and the anchor have their own visibility.
           const seen = p => p && (u.team === team || this.inSight(team, p))
           const point = p => ({ x: round(p.x), y: round(p.y) })
-          Object.assign(state, {
-            recast: u.recast.map(round), returning: u.returning,
+          state.recast = u.recast.map(round)
+          if (u.type === 8) Object.assign(state, {
+            kite: seen(u.kite) ? point(u.kite) : null,
+            kiteField: seen(u.kiteField) ? point(u.kiteField) : null,
+            kiteAxis: !hidden && seen(u.kite) ? u.kiteAxis : undefined,
+            dashing: !hidden && !!u._kiteFlight,
+            kiteTime: round(u.kiteTime), kiteShards: u.kiteShards, kiteEmpower: round(u.kiteEmpower),
+            kiteMarks: u.team === team ? Array.from(u._kiteMarks, ([target, mark]) =>
+              this.visible(team, target) ? { id: target.id, sources: mark.sources } : null).filter(Boolean) : undefined,
+            swapRecharge: round(u.swapRecharge),
+            swaps: u.swaps, weaveCd: round(u.weaveCd),
+          })
+          else Object.assign(state, {
+            returning: u.returning,
             anchor: seen(u.anchor) ? point(u.anchor) : null,
             field: seen(u.field) ? { ...point(u.field), time: round(u.field.time), guard: u.field.guard } : null,
             stars: u.stars, starTime: round(u.starTime), empower: round(u.empower),
-            untargetable: hidden ? 0 : round(u.untargetable),
           })
         }
         if (u.type === 6) {
@@ -1305,54 +1390,63 @@ export class Simulation {
           mana: round(u.mana),
           maxMana: u.maxMana,
           manaRegen: round(u.manaRegen),
-          level: u.level,
+          hpRegen: round(u.hpRegen * received(u) * (wounded(u) ? 0.6 : 1)),
+          baseAtk: round(u.baseAtk),
+          baseHp: u.baseHp,
           xp: Math.floor(u.xp + 1e-7),
           nextXp: u.nextXp,
           gold: u.gold,
           cs: u.cs,
           canShop: u.team === team && canShop(u),
           items: u.items.slice(),
+          stacks: u.stacks.slice(),
+          sizePct: u.gearStats.sizePct || undefined,
+          untargetable: hidden ? 0 : round(u.untargetable),
+          ...(u.team === team && {
+            progress: u.items.map(id => progression.counter(u, id)),
+            canUndo: canShop(u) && u._undo.length > 0,
+            gearCd: Object.fromEntries(Object.entries(u.gearCd).map(([id, time]) => [id, round(time)])),
+            bootsUnlocked: u.bootsUnlocked, brokenArmguard: u.brokenArmguard,
+            jungleDone: u.jungleDone, jungleTreats: u.jungleTreats, supportDone: u.supportDone,
+            supportGold: u.supportGold, midPoints: u.midPoints == null ? undefined : Math.floor(u.midPoints),
+            abilityHaste: u.abilityHaste, basicHaste: u.basicHaste, ultHaste: u.ultHaste, summonerHaste: u.summonerHaste,
+          }),
           cd: u.cd.map(round),
-          trinket: u.team === team ? u.trinket : undefined,
-          wardCd: u.team === team ? round(u.wardCd) : undefined,
-          sweep: u.team === team && u.sweep ? round(u.sweep) : undefined,
-          far: u.team === team && u.far
-            ? { x: round(u.far.x), y: round(u.far.y), remaining: round(u.far.until - this.time) } : undefined,
+          ...(u.team === team && vision.trinketSnapshot(u)),
           recall: hidden ? 0 : round(u.recall),
           respawn: round(u.respawn),
           k: u.k,
           d: u.d,
           a: u.a,
-          shield: u.shield,
+          shield: u.shield + defense.shields(u),
           stun: round(u.stun),
           buffs: Object.fromEntries(Object.entries(u.buffs).map(([key, t]) => [key, round(t)])),
-          atk: u.atk,
           crit: u.crit,
-          ap: u.ap,
-          armor: round(u.armor * (u.buffs.fracture ? 0.6 : 1)),
+          ap: round(u.ap),
           lifesteal: round(u.lifesteal),
           attackCd: round(u.attackCd),
           windup: !hidden && u._swing ? round(u._swing.release - this.time) : undefined,
           windupTotal: !hidden && u._swing ? u._swing.duration : undefined,
           castLock: !hidden && u._castLock ? round(u._castLock) : undefined,
           speed: round(u.speed * (1 - u._slow)),
-          interval: round(u.interval),
-          cdr: round(u.cdr),
+          cdr: u.cdr,
         })
       }
       units.push(state)
     }
     const events = this.events
       .filter((e) => {
+        if (e.kind === 'kiteShard') return this.inSight(team, e) && this.inSight(team, { x: e.tx, y: e.ty })
         if (e.targetTeam === team) return true
         if (['kill', 'boss', 'tower', 'rain', 'sun'].includes(e.kind)) return true
         if (e.kind === 'cast' && e.type === 5 && e.skill === 2) return true
         // Damage coordinates belong to the victim, even for our own projectiles.
-        if (e.kind === 'damage' || e.kind === 'death') return this.inSight(team, e) || this.visible(team, this.byId.get(e.target))
+        if (e.kind === 'damage' || e.kind === 'death' || e.kind === 'weave')
+          return this.inSight(team, e) || this.visible(team, this.byId.get(e.target))
         if (e.team === team) return true
         if (e.kind === 'buy' || e.kind === 'sell' || e.kind === 'sweep') return false
         // A visible departure does not grant sight of a landing point in fog.
-        if (e.kind === 'cast' && e.type === 7 && e.skill === 0 &&
+        if ((e.kind === 'kite' || (e.kind === 'cast' && (e.type === 8 || e.type === 9 || (e.type === 7 && e.skill === 0)))) &&
             !this.inSight(team, { x: e.tx, y: e.ty })) return false
         // A neutral camp may still be fighting an enemy hidden from this team.
         if (e.kind === 'attack' && e.team === 2 && this.byId.get(e.target)?.team !== team &&

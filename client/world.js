@@ -1,18 +1,22 @@
 import * as T from 'three'
 import { createStage } from './stage.js'
-import { inside, smartAim, spellTarget, destination, kickLanding, structure } from '../shared/aim.js'
+import { inside, smartAim, spellTarget, destination, kickLanding, kiteOrigin, kiteEnd, structure } from '../shared/aim.js'
 import { brushAt, map } from '../shared/map.js'
-import { castTime, heroes, skillFor } from '../shared/data.js'
+import { castTime, heroes, isDoll, skillFor } from '../shared/data.js'
+import { dollEnd, dollPull, silkLines, silkRadius } from '../shared/silk.js'
 import { createUnit } from './units.js'
 import { createHero } from './heroes.js'
+import { createStarEchoes } from './models/starEcho.js'
+import { createKiteEchoes } from './models/kiteEcho.js'
 import { actionProgress, contact } from './models/motion.js'
 import { createEffects } from './fx.js'
+import { cutOutline } from './effects/stars.js'
 import { createFog } from './fog.js'
 import { createLanterns } from './wards.js'
-import { farLocation, trinkets, wardLocation } from '../shared/vision.js'
+import { farLocation, sweepRadius, trinkets, wardLocation } from '../shared/vision.js'
 import { createLabels } from './labels.js'
 import { createCamera } from './camera.js'
-import { playerMotion } from './player-motion.js'
+import { controlledHero, playerMotion } from './player-motion.js'
 
 const clamp = (v, l, h) => Math.max(l, Math.min(h, v))
 
@@ -103,7 +107,6 @@ function indicators(scene, actors) {
   const landing = disc(0.86, 1, 0x85ffce, 0.98)
   // A distant reveal can be centred on a ridge or in dense foliage.
   for (const obj of [reach, farRange, landing]) obj.material.depthTest = false
-  const jumpRange = disc(0.991, 1, 0xffde83, 0.86)
   const target = disc(0.96, 1, 0xffffff, 0.96)
   const fill = disc(0, 0.965, 0x00dfff, 0.29)
   const dangers = Array.from({ length: 4 }, () => disc(0.991, 1, 0xfa5539, 0.83))
@@ -125,6 +128,19 @@ function indicators(scene, actors) {
   )
   arrowMesh.renderOrder = 3
   draw.add(arrowMesh)
+  const silkArrows = [arrowMesh]
+  while (silkArrows.length < 4) {
+    const ray = new T.Mesh(arrowMesh.geometry.clone(), arrowMesh.material)
+    ray.renderOrder = arrowMesh.renderOrder
+    draw.add(ray)
+    silkArrows.push(ray)
+  }
+  const kiteArrow = new T.Mesh(arrowMesh.geometry.clone(),
+    basic({ color: 0xffdc89, opacity: 0.48, side: T.DoubleSide }))
+  kiteArrow.renderOrder = 3
+  draw.add(kiteArrow)
+  const kiteTarget = disc(0.96, 1, 0xffdc89, 0.95)
+  const kiteFill = disc(0, 0.965, 0xffdc89, 0.21)
   // The kick path may cross brush and other spells. Keep its edge readable
   // above those effects without painting over the heroes in its path.
   const kickEdge = new T.Line(
@@ -133,29 +149,32 @@ function indicators(scene, actors) {
   )
   kickEdge.renderOrder = 16
   arrowMesh.add(kickEdge)
-  // The five cuts hit the entire rectangle, including both corners at the far end.
+  // Use the same curved outline for aiming and the ground effect.
+  const fan = cutOutline.map(([along, side]) => new T.Vector2(side, along))
+  const cutArea = new T.Mesh(new T.ShapeGeometry(new T.Shape(fan)).rotateX(-Math.PI / 2),
+    basic({ color: 0x4ee9ff, opacity: 0.34, side: T.DoubleSide }))
+  cutArea.renderOrder = 3
+  draw.add(cutArea)
   const cutEdge = new T.LineLoop(
-    new T.BufferGeometry().setFromPoints([
-      new T.Vector2(-1, 0), new T.Vector2(1, 0), new T.Vector2(1, 1), new T.Vector2(-1, 1),
-    ]).rotateX(-Math.PI / 2),
+    new T.BufferGeometry().setFromPoints(fan).rotateX(-Math.PI / 2),
     kickEdge.material,
   )
   cutEdge.renderOrder = kickEdge.renderOrder
-  arrowMesh.add(cutEdge)
+  cutArea.add(cutEdge)
   function show(obj, p, r) {
     obj.visible = true
     obj.position.set(p.x, 0.105, p.y)
     obj.scale.setScalar(r)
   }
-  function arrowFrom(start, end, width) {
+  function arrowFrom(start, end, width, mesh = arrowMesh) {
     const dx = end.x - start.x, dy = end.y - start.y
-    show(arrowMesh, start, 1)
-    arrowMesh.scale.set(width, 1, Math.hypot(dx, dy))
-    arrowMesh.rotation.y = -Math.atan2(dy, dx) - Math.PI / 2
+    show(mesh, start, 1)
+    mesh.scale.set(width, 1, Math.hypot(dx, dy))
+    mesh.rotation.y = -Math.atan2(dy, dx) - Math.PI / 2
   }
-  function update(me, units, aim, click, orderTarget, t, selection, hover, elapsed) {
+  function update(me, units, aim, click, orderTarget, t, selection, hover, elapsed, body) {
     for (const obj of draw.children) obj.visible = false
-    if (me.hp) {
+    if (me.hp && !me.untargetable) {
       show(self, me, 0.91)
       show(selfBorder, me, 0.91)
       // The inner ring fills during recovery. The outer ring marks the part
@@ -185,7 +204,7 @@ function indicators(scene, actors) {
           moveTips.material.opacity = Math.min(1, (1 - phase) * 3)
         }
         if (flashTarget != null) {
-          flashing = units.find((u) => u.id === flashTarget)
+          flashing = units.find((u) => u.id === flashTarget && !u.untargetable)
           if (flashing) {
             show(attackFlash, flashing, flashing.r + 0.28 + 0.43 * (1 - progress) ** 3)
             attackFlash.material.opacity = 1 - phase
@@ -197,6 +216,7 @@ function indicators(scene, actors) {
     highlight(flashing && actors.get(flashing.id))
     let n = 0
     for (const u of units) {
+      if (u.untargetable) continue
       // Attack confirmation is a single pulse. Neither a prior inspection nor
       // a stationary cursor should leave another ring beneath the same target.
       const attacking = u.id === orderTarget || u.id === flashing?.id
@@ -214,11 +234,35 @@ function indicators(scene, actors) {
       show(d, u, u.range + me.r)
       if (u.target === me.id) show(aura, u, u.range + me.r)
     }
+    // The long-range healing field may also be placed while waiting to respawn.
+    if (aim?.gear) {
+      const { gear, ground } = aim
+      const color = aim.cancel || aim.invalid ? 0xff6552 : 0x76ffe1
+      for (const obj of [radius, farRange, reach, fill, target, arrowMesh]) obj.material.color.set(color)
+      show(gear.global ? farRange : radius, me, gear.range)
+      if (gear.mode === 'dash') {
+        kickEdge.visible = false
+        arrowFrom(me, destination(me, gear, ground.x - me.x, ground.y - me.y), 0.42)
+      } else if (gear === trinkets.ward) {
+        const p = wardLocation(me, ground)
+        show(reach, p, gear.radius)
+        show(fill, p, 0.45)
+        show(target, p, 0.5)
+      } else {
+        show(fill, ground, gear.radius ?? 0.85)
+        show(target, ground, gear.radius ?? 0.85)
+      }
+      return
+    }
     if (!me.hp || !aim) return
     if (aim.skill === -1) {
       radius.material.color.set(0xa6f5ff)
       show(attackArea, me, me.range)
       show(radius, me, me.range)
+      if (me.kite) {
+        kiteTarget.material.color.set(0xffdc89)
+        show(kiteTarget, me.kite, me.range)
+      }
       if (aim.ground) {
         const dx = aim.ground.x - me.x, dy = aim.ground.y - me.y
         const d = Math.hypot(dx, dy), end = Math.min(d, me.range)
@@ -237,20 +281,12 @@ function indicators(scene, actors) {
       const color = me.trinket === 'sweep' ? 0xffaf62 : me.trinket === 'far' ? 0x78dfff : 0x62ffbb
       for (const obj of [radius, farRange, reach, landing, fill]) obj.material.color.set(aim.cancel ? 0xff6552 : color)
       if (me.trinket === 'sweep') {
-        show(reach, me, item.radius)
+        show(reach, me, sweepRadius(me.level))
         return
       }
       const point = aim.ground ?? { x: me.x + aim.x, y: me.y + aim.y }
       const p = me.trinket === 'far' ? farLocation(me, point) : wardLocation(me, point)
       show(me.trinket === 'far' ? farRange : radius, me, item.range)
-      // The outer 0.4 m of placement range requires a step before the jump.
-      if (me.trinket === 'ward' && me.type === 6 && me.ranks[3] && !me.recast[3]) {
-        const jump = skillFor(me, 3).range
-        show(jumpRange, me, jump)
-        if (!aim.cancel && Math.hypot(p.x - me.x, p.y - me.y) > jump) {
-          for (const obj of [landing, fill]) obj.material.color.set(0xffbd55)
-        }
-      }
       show(reach, p, item.radius)
       show(landing, p, 0.5)
       show(fill, p, 0.45)
@@ -259,7 +295,6 @@ function indicators(scene, actors) {
     const base = skillFor(me, aim.skill)
     const s = me.recastPending?.includes(aim.skill) ? base.recast : base
     kickEdge.visible = !!s.kickRadius
-    cutEdge.visible = me.type === 7 && aim.skill === 2
     let victim
     if (s.target) {
       const point = aim.ground ?? (aim.x || aim.y ? { x: me.x + aim.x, y: me.y + aim.y } : null)
@@ -276,11 +311,63 @@ function indicators(scene, actors) {
       : smartAim(units, me, aim.skill, s, (u) => !u.hidden)
     const end = victim ?? destination(me, s, direction.x, direction.y)
     if (s.range && !s.global) show(radius, me, s.range)
+    if (me.type === 9 && aim.skill < 4) {
+      if (!isDoll(me) && (aim.skill === 1 || aim.skill === 3)) {
+        // These aren't solid areas. Show the gaps between the four shots
+        // and the precise overlap where both threads hit.
+        silkLines(me, end, aim.skill).forEach(([a, b], i) => arrowFrom(a, b, silkRadius, silkArrows[i]))
+        return
+      }
+      if (s.mode === 'circle') arrowFrom(me, end, s.dispel ? 0.3 : s.radius)
+      if (isDoll(me) && aim.skill !== 1 && s.mode === 'self') {
+        const pull = me.binding && aim.skill === 3
+        const point = pull ? dollPull(body, me) : dollEnd(body, me, aim.skill)
+        if (aim.skill !== 2) arrowFrom(pull ? body : me, point, s.radius)
+        show(target, point, s.radius)
+        return
+      }
+    }
+    if (s.mode === 'fan') {
+      show(cutArea, me, 1)
+      cutArea.rotation.y = -Math.atan2(end.y - me.y, end.x - me.x) - Math.PI / 2
+      cutArea.material.color.set(color)
+      return
+    }
     if (me.type === 7 && aim.skill === 0) {
       // The jump out can stop short of a wall. Only its return has a fixed destination.
       arrowFrom(me, end, s.second ? 0.32 : s.radius)
       show(target, end, s.second ? 1 : s.radius)
       return
+    }
+    if (me.type === 8 && aim.skill < 4) {
+      for (const obj of [kiteArrow, kiteTarget, kiteFill]) obj.material.color.set(aim.cancel ? color : 0xffdc89)
+      if (s.swap) {
+        if (me.kite) {
+          arrowFrom(me, me.kite, .27)
+          show(kiteTarget, me.kite, .9)
+        }
+        return
+      }
+      if (aim.skill === 2) {
+        const center = { x: (me.x + end.x) / 2, y: (me.y + end.y) / 2 }
+        arrowFrom(me, end, s.width)
+        show(target, center, s.radius)
+        show(fill, center, s.radius)
+        show(kiteTarget, center, .61)
+        return
+      }
+      // Project both paths even on the opening cast, before the copy exists.
+      const twin = me.kite ? me : { ...me, ...kiteOrigin(me, end) }
+      if (aim.skill === 0) {
+        const far = kiteEnd(twin, end)
+        arrowFrom(me, end, s.radius)
+        arrowFrom(twin.kite, far, s.radius, kiteArrow)
+        show(target, end, s.radius)
+        show(kiteTarget, far, s.radius)
+        return
+      }
+      show(kiteFill, twin.kite, s.radius)
+      show(kiteTarget, twin.kite, s.radius)
     }
     if (follow) {
       if (victim) arrowFrom(me, victim, 0.45)
@@ -336,7 +423,7 @@ function shadows(scene) {
     update(units) {
       let count = 0
       for (const u of units) {
-        if (structure(u) || count >= 200) continue
+        if (u.untargetable || structure(u) || count >= 200) continue
         const size = u.kind === 'hero' ? 2.65 : u.r * 3.6
         m.makeScale(size, 1, size * 0.85).setPosition(u.x + 0.13, 0.073, u.y + 0.1)
         mesh.setMatrixAt(count++, m)
@@ -362,6 +449,7 @@ export function createWorld(field, canvas, id, settings) {
     powerPreference: 'high-performance',
   })
   const view = createCamera(team, settings, matchMedia('(pointer: coarse)').matches)
+  const softMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const { camera, focus, project } = view
   const { scene, terrain, disposeStage } = createStage(team)
   scene.fog = new T.Fog(0xb6e1e0, 55, 86)
@@ -371,6 +459,8 @@ export function createWorld(field, canvas, id, settings) {
   const actors = new Map()
   const marks = indicators(scene, actors)
   const shadow = shadows(scene)
+  const echoes = createStarEchoes(scene)
+  const kites = createKiteEchoes(scene)
   const fx = createEffects(scene)
   const labels = createLabels(canvas, id)
   function resize() {
@@ -384,7 +474,8 @@ export function createWorld(field, canvas, id, settings) {
     canvas.getContext('2d').setTransform(d, 0, 0, d, 0, 0)
     view.resize(w, h)
   }
-  let lastEvent = -1,
+  let controlledId = id,
+    lastEvent = -1,
     shake = 0,
     latest = new Map(),
     display = [],
@@ -394,41 +485,61 @@ export function createWorld(field, canvas, id, settings) {
     lastPlayer
   const motions = new Map()
   const waveMarks = new Map()
+  const markers = []
   function receive(s) {
     fog.update(s.units, s.wards, s.reveals)
+    const current = controlledHero(s.units, id)
+    if (controlledId !== current.id) lastPlayer = null
+    controlledId = current.id
     // Interpolate consecutive server samples, even if several arrive between
     // renders. Starting from the last drawn frame can stall slow clients.
     const previous = latest
     latest = new Map()
     waveMarks.clear()
     samples = []
+    markers.length = 0
     const now = s.sampleMs ?? performance.now()
     const gap = now - lastUpdate
     lastUpdate = now
     const blinks = new Set(s.events.filter((e) =>
       e.spell === 'flash' || (e.type === 7 && e.skill === 0 && e.second)).map((e) => e.src))
     for (const u of s.units) {
-      if (u.hidden) continue
+      if (u.hidden) {
+        markers.push(u)
+        continue
+      }
       latest.set(u.id, u)
       // Q2 consumes the mark on arrival, after the recast key has switched back.
       if (u.qTarget != null) waveMarks.set(u.qTarget, u.recast[0])
       const prev = previous.get(u.id)
+      if (prev && prev.type !== u.type) motions.delete(u.id)
       if ((u.windup && !prev?.windup) || (u.airborne && !prev?.airborne)) {
         const m = motions.get(u.id)
         if (m) delete m.start
       }
-      const interpolate = prev?.hp && u.hp && gap < 140 && !structure(u) && !blinks.has(u.id) &&
-        Math.hypot(u.x - prev.x, u.y - prev.y) < 9
-      samples.push({ from: interpolate ? prev : u, to: u, unit: interpolate || u.airborne || u.kind === 'hero' ? { ...u } : u })
-      if (u.id === id && !interpolate) lastPlayer = null
+      // The puppet and its owner exchange places instantly. Never animate
+      // them walking through each other or predict across a disguise change.
+      const interpolate = prev?.hp && u.hp && prev.type === u.type && gap < 140 && !structure(u) && !blinks.has(u.id) &&
+        Math.hypot(u.x - prev.x, u.y - prev.y) < (u.type === 9 ? 0.6 : 9)
+      const unit = interpolate || u.airborne || u.kind === 'hero' ? { ...u } : u
+      samples.push({ from: interpolate ? prev : u, to: u, unit })
+      markers.push(u.type === 8 ? unit : u)
+      if (u.id === controlledId && !interpolate) lastPlayer = null
     }
     for (const e of s.events) {
       if (e.id <= lastEvent) continue
       lastEvent = e.id
       fx.event(e, s.units, s.time)
-      labels.event(e)
+      labels.event(e, latest.get(e.src) ?? previous.get(e.src), latest.get(e.target) ?? previous.get(e.target))
+      if (e.src === controlledId && !softMotion.matches) {
+        if (e.kind === 'shot') shake = Math.max(shake, .036)
+        if (e.kind === 'burst' && (focus.x-e.x)**2 + (focus.y-e.y)**2 < 100)
+          shake = Math.max(shake, e.hop ? .052 : .087)
+      }
+      const swap = e.kind === 'cast' && e.type === 8 && (e.skill === 1 || e.second)
+      if (e.kind === 'kite' || swap) kites.cast(e, s.time)
       if (e.kind === 'tideHit' && e.skill === 0 && e.second) {
-        if (e.src === id) shake = Math.max(shake, 0.075)
+        if (e.src === controlledId) shake = Math.max(shake, 0.075)
         const a = motions.get(e.src)
         if (a?.start && a.skill === 0 && a.second) {
           a.start = s.time
@@ -438,6 +549,7 @@ export function createWorld(field, canvas, id, settings) {
       }
       if (e.kind === 'cast' || e.kind === 'attack') {
         const caster = latest.get(e.src)
+        if (e.kind === 'cast' && e.type === 7 && e.skill === 0) echoes.cast(e, s.time, caster?.returning)
         if (caster?.airborne) continue
         const a = motions.get(e.src) || {}
         // Instant spells may move the caster through the release frame, when
@@ -447,11 +559,14 @@ export function createWorld(field, canvas, id, settings) {
         a.start = s.time
         a.skill = e.spell ? (e.spell === 'flash' ? 4 : 5) : e.skill ?? -1
         a.second = !!e.second
-        const base = e.kind === 'cast' && !e.spell ? heroes[e.type].skills[e.skill] : null
+        a.swapAngle = swap ? Math.atan2(e.ty - e.y, e.tx - e.x) : undefined
+        const base = e.kind === 'cast' && !e.spell
+          ? (e.puppet && e.type === 9 ? heroes[9].puppetSkills : heroes[e.type].skills)[e.skill] : null
         const skill = a.second ? base.recast : base
         a.windup = skill?.windup
         a.released = e.flight != null
-        a.duration = e.kind === 'cast' ? (castTime(e.type, e.skill, a.second) || 0.1) / contact : a.released ? 0.22 : 0.35
+        a.duration = e.kind === 'cast' ? (castTime(e.type, e.skill, a.second, e.puppet) || 0.1) / contact : a.released ? 0.22 : 0.35
+        if (swap) a.duration = e.duration
         if (skill?.dashSpeed && caster) {
           const travel = Math.hypot(e.tx - e.x, e.ty - e.y) / (skill.dashSpeed + caster.speed)
           a.duration = a.second ? Math.max(0.05, travel) : Math.max(0.4, travel + 0.1)
@@ -459,13 +574,13 @@ export function createWorld(field, canvas, id, settings) {
         // The field spin and five cuts extend over the entire untargetable interval.
         if (e.type === 7 && (a.skill === 2 || a.skill === 3)) a.duration = castTime(e.type, e.skill)
         motions.set(e.src, a)
-        if (e.kind === 'cast' && e.src === id && e.skill === 2) shake = 0.18
+        if (e.kind === 'cast' && e.src === controlledId && e.skill === 2 && e.type !== 5 && !swap) shake = 0.18
       }
-      if (e.kind === 'damage') {
+      if (e.kind === 'damage' || e.kind === 'lampHit' && e.hp) {
         const a = motions.get(e.target) || {}
         a.hit = s.time
         motions.set(e.target, a)
-        if (e.target === id) shake = Math.max(shake, Math.min(0.1, e.value * 0.00033))
+        if (e.target === controlledId) shake = Math.max(shake, Math.min(0.1, e.value * 0.00033))
       }
     }
   }
@@ -491,7 +606,7 @@ export function createWorld(field, canvas, id, settings) {
     for (const { from, to, unit } of samples) {
       const forced = from.dashing || to.dashing || from.airborne || to.airborne || to.untargetable ||
         (to.castLock && motions.get(unit.id)?.windup)
-      if (unit.id === id && !forced && Math.hypot(to.x - from.x, to.y - from.y) < 0.6) {
+      if (unit.id === controlledId && !forced && Math.hypot(to.x - from.x, to.y - from.y) < 0.6) {
         const p = playerMotion(lastPlayer, to, order, dt, age, from)
         unit.x = p.x
         unit.y = p.y
@@ -505,6 +620,14 @@ export function createWorld(field, canvas, id, settings) {
         unit.x = from.x + (to.x - from.x) * weight
         unit.y = from.y + (to.y - from.y) * weight
       }
+      // During a swap both ends travel. Keep the silhouette, thread and
+      // charge diamonds on the same interpolated sample as the moving hero.
+      if (from !== to && from.kite && to.kite && !!from.kiteField === !!to.kiteField) {
+        unit.kite = {
+          x: from.kite.x + (to.kite.x - from.kite.x) * weight,
+          y: from.kite.y + (to.kite.y - from.kite.y) * weight,
+        }
+      }
       if (unit.airborne) {
         const fall = clamp(unit.airborne - 0.05 * weight, 0, 1)
         unit.lift = 6.4 * fall * (1 - fall)
@@ -512,7 +635,7 @@ export function createWorld(field, canvas, id, settings) {
       // Show cover based on our position only. An unseen enemy ward must not
       // change the appearance of our hero or report itself through the HUD.
       if (unit.kind === 'hero' && unit.team === team) unit.inBrush = brushAt(unit.x, unit.y) !== -1
-      if (unit.id === id) lastPlayer = me = unit
+      if (unit.id === controlledId) lastPlayer = me = unit
       if (unit.id === peek?.id) peek = unit
       display.push(unit)
     }
@@ -525,33 +648,42 @@ export function createWorld(field, canvas, id, settings) {
     const live = new Set(),
       visible = []
     const [nw, ne, se] = focus.corners
+    const onScreen = (x, y) => x >= nw.x - 5 && x <= ne.x + 5 && y >= nw.y - 5 && y <= se.y + 6
     for (const u of display) {
-      if (!u.hp) continue
-      if (u.x < nw.x - 5 || u.x > ne.x + 5 || u.y < nw.y - 5 || u.y > se.y + 6) continue
+      if (!u.hp || !onScreen(u.x, u.y)) continue
       live.add(u.id)
       let a = actors.get(u.id)
+      if (a && a.type !== u.type) {
+        scene.remove(a.root)
+        a.dispose()
+        a = null
+      }
       if (!a) {
         a =
           u.kind === 'hero'
-            ? createHero(u.type, Number(u.team !== team))
+            ? createHero(u.type, Number(u.team !== team), isDoll(u))
             : createUnit(u.kind, u.type, u.team === 2 ? 2 : Number(u.team !== team))
         a.hero = u.kind === 'hero'
+        a.persistent = a.hero && u.owner == null
+        a.type = u.type
         a.x = u.x
         a.y = u.y
         a.yaw = Math.PI / 2 - u.angle
         actors.set(u.id, a)
         scene.add(a.root)
       }
-      a.root.visible = true
+      a.root.visible = !u.untargetable
+      if (a.hero) a.root.scale.setScalar(1 + (u.sizePct || 0))
       const px = u.x, py = u.y
       const moving = Math.hypot(px - a.x, py - a.y) > 0.003
       if (moving) a.lastMove = t
       a.x = px
       a.y = py
-      const delta = Math.PI / 2 - u.angle - a.yaw
       const m = motions.get(u.id)
+      const angle = u.dashing && m?.swapAngle != null ? m.swapAngle : u.angle
+      const delta = Math.PI / 2 - angle - a.yaw
       const acting = u.windup || (m?.start && combatTime - m.start < 0.1)
-      const turnSpeed = acting ? 60 : u.id === id ? 44 : 25
+      const turnSpeed = acting ? 60 : u.id === controlledId ? 44 : 25
       a.yaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-dt * turnSpeed))
       a.root.position.set(px, u.lift || 0, py)
       if (!structure(u)) a.root.rotation.y = a.yaw
@@ -565,6 +697,7 @@ export function createWorld(field, canvas, id, settings) {
       const opponent = u.windup && u.type === 6 ? latest.get(u.target) : null
       a.update(t, dt, {
         moving: running,
+        combatTime,
         attack,
         attackDistance: opponent ? Math.hypot(opponent.x - px, opponent.y - py) : undefined,
         skill: u.windup ? -1 : m?.skill ?? -1,
@@ -572,6 +705,7 @@ export function createWorld(field, canvas, id, settings) {
         hit: m?.hit ? clamp(1 - (combatTime - m.hit) / 0.18, 0, 1) : 0,
         dead: false,
         unit: u,
+        deployed: u.type === 9 && u.owner == null && display.some(other => other.owner === u.id && other.kind === 'hero' && other.hp),
         inBrush: u.inBrush,
         obscures: structure(u) && obscures(u, me),
       })
@@ -579,7 +713,8 @@ export function createWorld(field, canvas, id, settings) {
     }
     for (const [key, a] of actors) {
       if (!live.has(key)) {
-        if (a.hero) {
+        // Only player seats persist through death. Summoned IDs are disposable.
+        if (a.persistent || (a.hero && latest.has(key))) {
           a.root.visible = false
           continue
         }
@@ -588,14 +723,18 @@ export function createWorld(field, canvas, id, settings) {
         actors.delete(key)
       }
     }
-    for (const [key, m] of motions) if (combatTime - Math.max(m.start || 0, m.hit || 0) > 1) motions.delete(key)
+    for (const [key, m] of motions) {
+      if (combatTime - Math.max(m.start || 0, m.hit || 0) > Math.max(1, m.duration || 0)) motions.delete(key)
+    }
     terrain.update(t, me.x, me.y, camera)
-    const lampAim = marks.update(me, visible, aim, clickMark, orderTarget, t, selected, hover, elapsed)
+    const lampAim = marks.update(me, visible, aim, clickMark, orderTarget, t, selected, hover, elapsed, latest.get(id))
     shadow.update(visible)
+    echoes.draw(state.units, combatTime, onScreen)
+    kites.draw(markers, combatTime, dt, onScreen)
     lanterns.draw(state.wards, t)
-    fx.update(t, dt, visible, combatTime, lampAim, state.units)
+    fx.update(t, dt, visible, combatTime, lampAim, markers)
     renderer.render(scene, camera)
-    labels.draw(t, visible, project, waveMarks)
+    labels.draw(t, visible, project, waveMarks, controlledId)
   }
   function dispose() {
     for (const a of actors.values()) a.dispose()
@@ -604,6 +743,8 @@ export function createWorld(field, canvas, id, settings) {
     lanterns.dispose()
     fx.dispose()
     shadow.dispose()
+    echoes.dispose()
+    kites.dispose()
     marks.dispose()
     renderer.dispose()
     renderer.forceContextLoss()

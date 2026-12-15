@@ -1,12 +1,13 @@
 // Run after npm run build. Pause between inputs so slow rendering can't skip the chase.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright'
 import { createCamera } from '../client/camera.js'
 import { createGameServer } from '../server/index.js'
 import { Simulation } from '../server/simulation.js'
 import { skillFor, skillKeys } from '../shared/data.js'
+import { map } from '../shared/map.js'
 import { startSolo } from './draft-test.js'
 
 const output = 'work/lantern-qa'
@@ -44,10 +45,7 @@ Simulation.prototype.snapshot = function (team) {
 }
 
 const server = createGameServer()
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 async function play(touch) {
   match = { touch, commands: [], steps: 0 }
   const viewport = touch ? { width: 844, height: 390 } : { width: 1280, height: 720 }
@@ -169,7 +167,8 @@ async function play(touch) {
         const x = me.x
         if (reason === 'stop') await issue(() => keyboard.press('KeyS'), (m) => m.stop)
         else {
-          foe.y = 63
+          const { x, y } = map.brush[12]
+          Object.assign(foe, { x, y })
           await advance(5)
           assert.ok(!sim.visible(me.team, foe))
         }

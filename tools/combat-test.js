@@ -1,7 +1,7 @@
 // Run after npm run build. Only this process advances its match one 50 ms step at a time.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { chromium } from 'playwright'
 import { createCamera } from '../client/camera.js'
 import { createGameServer } from '../server/index.js'
 import { startSolo } from './draft-test.js'
@@ -29,10 +29,7 @@ Simulation.prototype.snapshot = function (team) {
   return snapshot.call(this, team)
 }
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 const server = createGameServer()
 try {
   server.listen(0, '127.0.0.1')

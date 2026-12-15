@@ -24,6 +24,7 @@ const glyphs = {
   muted: 'M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6',
   net: 'M3 18v2m5-7v7m5-12v12m5-17v17',
   arrow: 'M5 12h14m-6-6 6 6-6 6',
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 3',
   copy: 'M8 8h12v13H8zM4 16V3h11',
   shield: 'M12 2 3 6l2 11 7 5 7-5 2-11zM12 2v20',
   bow: 'M4 4q13 0 16 16L4 4zm2 14L20 4m-5 0h5v5',
@@ -47,13 +48,37 @@ export function toast(s, duration = 2200) {
 }
 export const spellArt = (index) =>
   asset(index === 0 ? '/art/s-d.webp' : index === 1 ? '/art/s-f.webp' : `/art/spell-${index}.svg`)
-export const skillArt = (i, k, spells = defaultSpells) =>
-  k >= 4 ? spellArt(spells[k - 4]) : asset(`/art/s${i}-${k}.webp`)
+export function skillArt(i, k, spells = defaultSpells) {
+  if (k >= 4) return spellArt(spells[k - 4])
+  if (i === 8 && (k === 1 || k === '2b')) return asset('/art/s8-1b.webp')
+  return asset(`/art/s${i}-${k}.webp`)
+}
 export const head = (i) => asset(`/art/p${i}.webp`)
+export const heroForms = `<div class="hero-forms" role="group" aria-label="英雄形态">
+  <button type="button" data-hero-form="body" aria-pressed="true">本体</button>
+  <button type="button" data-hero-form="puppet" aria-pressed="false">傀儡</button>
+</div>`
+// Automation may use simulated locks only. A missing method never falls back
+// to the desktop, including when F8 or the lobby button is used directly.
+export function inputLocks(target = document.documentElement) {
+  const virtual = globalThis.__yunQueVirtualPointer
+  if (!virtual && navigator.webdriver) return null
+  const screen = document.documentElement
+  const doc = virtual || document
+  return {
+    requestPointerLock: (virtual || target).requestPointerLock?.bind(target),
+    requestFullscreen: (virtual || screen).requestFullscreen?.bind(screen),
+    exitPointerLock: doc.exitPointerLock?.bind(doc),
+    exitFullscreen: doc.exitFullscreen?.bind(doc),
+    keyboard: (virtual || navigator).keyboard,
+  }
+}
 export function fullScreen() {
+  const locks = inputLocks()
+  if (!locks) return
   const p = document.fullscreenElement
-    ? document.exitFullscreen()
-    : document.documentElement.requestFullscreen?.()
+    ? locks.exitFullscreen()
+    : locks.requestFullscreen?.()
   p?.catch(() => toast('当前浏览器不支持全屏'))
   if (!p) toast('当前浏览器不支持全屏')
 }

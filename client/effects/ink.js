@@ -1,11 +1,13 @@
 import * as THREE from 'three'
+import { cutOutline } from './stars.js'
+import { fireStamps } from './fire.js'
 
 const tau = Math.PI * 2
 const viewSin = Math.sin(50 * Math.PI / 180)
 const viewCos = Math.cos(50 * Math.PI / 180)
 const uv = {}
 const cell = 256, columns = 8
-const width = cell * columns, height = cell * 3
+const width = cell * columns, height = cell * 6
 
 // Monochrome stamps share one texture. The ink colour comes from the mesh vertices.
 function stamps() {
@@ -196,6 +198,119 @@ function stamps() {
   stamp('drop', () => {
     path('M0 117 C-15 55 -85 -19 -62 -75 Q0 -154 62 -75 C85 -19 15 55 0 117Z')
   })
+  // The sword wake has a split spine and a thin, unbroken cutting edge.
+  stamp('wisp', () => {
+    path('M-119 54 Q-76 60 -38 -18 L-51 -4 Q-23 -64 24 -51 L7 -46 Q65 -51 120 1 Q79 -17 47 7 C12 30 -6 -5 -52 54 L-37 28 Q-74 72 -119 54Z')
+    path('M-71 83 Q-52 81 -25 41 C12 -21 39 53 94 4 Q72 34 44 30 L57 25 Q21 27 -1 50 L3 38 Q-28 44 -40 78 L-39 67Z')
+    pen(3, .78)
+    path('M-113 22 C-63 29 -25 -119 86 -34 M-100 74 Q-83 81 -68 74 M-79 -19 L-48 -51 M-13 61 Q0 48 17 44', false)
+  })
+  stamp('needle', () => {
+    path('M-120 0 Q-20 -19 38 -22 L77 -13 L120 0 L68 8 L38 18 Q-51 8 -120 0Z')
+    pen(2.6, .7)
+    path('M-111 -7 L-4 -30 M-47 15 L55 26', false)
+  })
+  stamp('sundial', () => rotate(6, () => {
+    pen(2.25)
+    circle(116, -.06, .96)
+    pen(1.8, .74)
+    circle(111, .13, .8)
+    path('M0 -119 L6 -108 L0 -91 L-6 -108Z M0 -90 L3 -86 L0 -81 L-3 -86Z')
+    path('M-17 -109 L-7 -105 L-2 -97 L-11 -103Z M17 -109 L7 -105 L2 -97 L11 -103Z')
+  }))
+  stamp('orbit', () => {
+    for (let i = 0; i < 3; i++) {
+      pen(i === 0 ? 2.3 : 1.25, i ? .78 : 1)
+      ctx.beginPath()
+      for (let j = 0; j <= 128; j++) {
+        const a = j * tau / 128
+        const r = 115 + 2.1 * Math.cos(7 * a + i * 2) + 1.8 * Math.sin(4 * a - i)
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r)
+      }
+      ctx.stroke()
+    }
+  })
+  stamp('cutFan', () => {
+    const scaleX = 240 / Math.max(...cutOutline.map(([x]) => x))
+    const scaleY = 120 / Math.max(...cutOutline.map(([, y]) => y))
+    ctx.beginPath()
+    for (const [x, y] of cutOutline) ctx.lineTo(x * scaleX - 120, y * scaleY)
+    ctx.closePath()
+    pen(2.2, .92)
+    ctx.stroke()
+    pen(1, .16)
+    ctx.fill()
+  })
+  // Draw along the long axis of a vertical trail, from the sky to its tip.
+  for (const glow of [true, false]) stamp(glow ? 'boltGlow' : 'bolt', () => {
+    ctx.rotate(Math.PI / 2)
+    ctx.lineJoin = 'round'
+    const trunk = 'M39 -120 L3 -87 L8 -84 L-15 -59 L4 -65 L-24 -30 L-17 -31 L-40 -3 L12 -20 L-8 11 L-3 15 L-17 43 L12 34 L-4 76 L1 75 L0 119'
+    const forks = 'M-15 -59 L-43 -47 L-41 -39 L-67 -29 L-64 -19 L-89 -8 L-93 13 L-108 33 M-67 -29 L-91 -27 L-117 -5 M3 -17 L43 -4 L36 4 L64 27 L57 30 L77 66 L74 75 L98 108 M64 27 L89 37 L103 54 M-17 43 L-56 70 L-42 70 L-72 108'
+    const alpha = ctx.createLinearGradient(0, -120, 0, 120)
+    alpha.addColorStop(0, 'transparent')
+    alpha.addColorStop(.18, 'white')
+    alpha.addColorStop(.78, 'white')
+    alpha.addColorStop(1, 'transparent')
+    ctx.strokeStyle = alpha
+    if (glow) {
+      ctx.shadowColor = 'white'
+      ctx.shadowBlur = 15
+      ctx.globalAlpha = .54
+    }
+    ctx.lineWidth = glow ? 5 : 1.8
+    path(forks, false)
+    ctx.lineWidth = glow ? 11 : 4.5
+    path(trunk, false)
+    if (glow) {
+      ctx.lineWidth = 29
+      ctx.globalAlpha = .16
+      path(trunk, false)
+    }
+  })
+  stamp('slow', () => {
+    path('M-116 -114 L0 -61 L116 -114 L95 -55 L0 5 L-95 -55Z M-106 -15 L0 40 L106 -15 L84 44 L0 114 L-84 44Z')
+  })
+  stamp('swallow', () => {
+    // Keep the split tail and the gaps between folds visible at battle scale.
+    for (const sign of [-1, 1]) {
+      ctx.save()
+      ctx.scale(1, sign)
+      pen()
+      path('M117 0 L65 -18 L-30 -119 L-9 -33 L-41 -9 L-117 -34 L-70 0Z')
+      ctx.globalCompositeOperation = 'destination-out'
+      pen(1, .65)
+      path('M-27 -111 L59 -19 L0 -37 L-35 -12 L28 -15Z M-108 -30 L-36 -7 L25 -12 L-37 -1Z')
+      ctx.restore()
+    }
+  })
+  stamp('kiteFrame', () => rotate(4, () => {
+    pen(2.4)
+    path('M0 -115 L115 0 M0 -90 L28 -62 L0 -34 L-28 -62Z', false)
+    pen(1.4, .72)
+    path('M0 -107 L107 0 M0 -109 V-31 M-42 -53 L0 -23 L42 -53', false)
+    path('M0 -81 L8 -62 L0 -46 L-8 -62Z')
+  }))
+  stamp('silk', () => ctx.fillRect(-120, -100, 240, 200))
+  fireStamps(ctx, stamp, path, circle, pen, rotate)
+  stamp('porcelain', () => {
+    path('M0 -107 Q59 -109 95 -78 L83 9 Q76 67 14 111 Q0 119 -14 111 Q-76 67 -83 9 L-95 -78 Q-59 -109 0 -107Z')
+    ctx.globalCompositeOperation = 'destination-out'
+    path('M0 -100 L13 -70 L0 -35 L-13 -70Z M-25 66 Q0 72 25 66 Q0 85 -25 66Z')
+    for (const s of [-1, 1]) {
+      ctx.save()
+      ctx.scale(s, 1)
+      path('M13 9 Q30 -15 74 -17 Q51 16 13 9Z M15 -13 Q44 -46 84 -54 L35 -28Z M31 22 L65 10 L46 28 L53 26 L21 52 L38 28Z')
+      ctx.restore()
+    }
+  })
+  stamp('quill', () => {
+    path('M119 0 L-41 -92 L-6 -5 L-119 0Z')
+    pen(1, .58)
+    path('M119 0 L-41 92 L-6 5 L-119 0Z')
+    pen(1, .29)
+    path('M-41 -92 L-119 0 L-6 -5Z M-41 92 L-119 0 L-6 5Z')
+  })
   const tex = new THREE.CanvasTexture(canvas)
   tex.name = '云阙 · 术法纹章'
   return tex
@@ -310,7 +425,7 @@ class Batch {
   }
 
   // A curved ribbon with a fine trailing edge and solid leading edge.
-  sweep(x, y, h, radius, width, angle, span, color, alpha, slope = 0) {
+  sweep(x, y, h, radius, width, angle, span, color, alpha, slope = 0, solid = false) {
     if (alpha <= 0) return
     const [u, v, s, t] = uv.glow
     const a = (u+s)*.5, b = (v+t)*.5
@@ -321,13 +436,14 @@ class Batch {
       const f = i/n
       const dir = angle + span * (f-1)
       const dx = Math.cos(dir), dy = Math.sin(dir)
-      const r = radius - width * Math.sin(f * Math.PI * .82)
+      const r = radius - width * (solid ? 1 : Math.sin(f * Math.PI * .82))
       const px = x+dx*radius, py = y+dy*radius, ph = h+slope*(f-.5)
-      const qx = x+dx*r, qy = y+dy*r, qa = alpha*f*(i === n ? .75 : 1)
+      const qx = x+dx*r, qy = y+dy*r, qa = solid ? alpha : alpha*f*(i === n ? .75 : 1)
+      const inner = solid ? 1 : .32
       if (i) {
         this.vertex(ox, oy, oh, color, oa, a, b)
-        this.vertex(ix, iy, oh, color, oa*.32, a, b)
-        this.vertex(qx, qy, ph, color, qa*.32, a, b)
+        this.vertex(ix, iy, oh, color, oa*inner, a, b)
+        this.vertex(qx, qy, ph, color, qa*inner, a, b)
         this.vertex(px, py, ph, color, qa, a, b)
       }
       ox = px; oy = py; ix = qx; iy = qy; oh = ph; oa = qa

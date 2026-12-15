@@ -1,8 +1,8 @@
 // Run after npm run build. Only this server starts with the two teams in mid lane.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright'
 import { createGameServer } from '../server/index.js'
 import { startSolo } from './draft-test.js'
 import { Simulation } from '../server/simulation.js'
@@ -31,10 +31,7 @@ function kill(source, ...targets) {
   })
 }
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 const server = createGameServer()
 async function check(mobile) {
   const page = await browser.newPage({

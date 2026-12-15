@@ -180,31 +180,40 @@
 #finale {
   z-index: 10;
 }
-#field {
-  cursor:
-    url(/art/order.svg) 4 3,
-    default;
+/* The native and in-game pointers share artwork and the exact click point. */
+#field,
+#matchPointer {
+  --cursor-image: url(/art/order.svg);
+  --hot-x: 4;
+  --hot-y: 3;
 }
-#field.hostile {
-  cursor:
-    url(/art/engage.svg) 15 15,
-    crosshair;
+:is(#field, #matchPointer).hostile {
+  --cursor-image: url(/art/hostile.svg);
+}
+:is(#field, #matchPointer).attack-press {
+  --cursor-image: url(/art/attack-press.svg);
+}
+:is(#field, #matchPointer).attack-aim {
+  --cursor-image: url(/art/attack-aim.svg);
+  --hot-x: 16;
+  --hot-y: 16;
+}
+:is(#field, #matchPointer).attack-aim.hostile {
+  --cursor-image: url(/art/engage.svg);
+}
+#field {
+  cursor: var(--cursor-image) var(--hot-x) var(--hot-y), default;
 }
 #matchPointer {
   position: fixed;
-  top: -3px;
-  left: -4px;
+  top: calc(-1px * var(--hot-y));
+  left: calc(-1px * var(--hot-x));
   z-index: 200;
   width: 32px;
   height: 32px;
   pointer-events: none;
-  background: url(/art/order.svg) center / contain no-repeat;
+  background: var(--cursor-image) center / contain no-repeat;
   will-change: transform;
-}
-#matchPointer.hostile {
-  top: -15px;
-  left: -15px;
-  background-image: url(/art/engage.svg);
 }
 #matchPointer.aim {
   top: -12px;

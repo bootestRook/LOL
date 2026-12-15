@@ -1,3 +1,4 @@
+import './testing/guard.js'
 import assert from 'node:assert/strict'
 import { draftMs } from '../shared/selection.js'
 

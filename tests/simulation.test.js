@@ -1,15 +1,18 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
 import { map, blocked, brushAt } from '../shared/map.js'
 import { ward, wardLocation } from '../shared/vision.js'
-import { heroes, items, recommend } from '../shared/data.js'
+import { heroes, items, recommend, salePrice } from '../shared/data.js'
+import { nextPurchase } from '../shared/shop.js'
 
 const match = (bot = false) =>
   new Simulation(
     Array.from({ length: 10 }, (_, i) => ({
       hero: i % 5,
       lane: [1, 3, 2, 0, 4][i % 5],
+      spells: bot && i % 5 === 0 ? [0, 6] : undefined,
       name: '选手' + i,
       bot,
     })),
@@ -51,8 +54,8 @@ test('ward preview matches the server cap and backs out of a solid endpoint', ()
   s.input(h.id, { ward: point })
   s.tick()
   const packet = JSON.parse(JSON.stringify(s.snapshot(0)))
-  assert.deepEqual(packet.wards, [{ id: h.id, ...expected, remaining: ward.duration }])
-  assert.equal(packet.units[h.id].wardCd, ward.cooldown)
+  assert.deepEqual(packet.wards, [{ id: h.id, ...expected, remaining: ward.duration, duration: ward.duration, hp: 3, maxHp: 3, disabled: false }])
+  assert.equal(packet.units[h.id].wardCd, ward.cooldown - s.time)
   assert.deepEqual(s.snapshot(1).wards, [])
   assert.equal(s.snapshot(1).units[h.id].wardCd, undefined)
   assert.ok(!packet.units.some((u) => u.kind === 'ward'))
@@ -62,7 +65,7 @@ test('ward preview matches the server cap and backs out of a solid endpoint', ()
   assert.equal(h.ward.x, expected.x)
   assert.equal(packet.wards[0].remaining, ward.duration)
 
-  const caster = Object.assign(s.heroes[1], { x: 12, y: 89 })
+  const caster = Object.assign(s.heroes[1], { x: 13, y: 89 })
   const wall = { x: 18, y: 89 }
   assert.ok(blocked(wall.x, wall.y))
   const p = wardLocation(caster, wall)
@@ -76,11 +79,11 @@ test('ward preview matches the server cap and backs out of a solid endpoint', ()
 test('vision follows the ward and its own brush through owner death and expires on time', () => {
   const s = match()
   s.nextWave = Infinity
-  const h = Object.assign(s.heroes[0], { x: 72, y: 68 })
-  const point = { x: 67, y: 67 }
-  const concealed = Object.assign(s.heroes[5], { x: 67.5, y: 69.5 })
-  const otherBrush = Object.assign(s.heroes[6], { x: 61.5, y: 59.25 })
-  const exposed = Object.assign(s.heroes[7], { x: 73, y: 73 })
+  const h = Object.assign(s.heroes[0], { x: 27, y: 10 })
+  const point = { x: 27, y: 6 }
+  const concealed = Object.assign(s.heroes[5], { x: 29, y: 6 })
+  const otherBrush = Object.assign(s.heroes[6], { x: 24, y: 6 })
+  const exposed = Object.assign(s.heroes[7], { x: 30, y: 10 })
   assert.notEqual(brushAt(otherBrush.x, otherBrush.y), -1)
   assert.ok(Math.hypot(point.x - otherBrush.x, point.y - otherBrush.y) < ward.radius)
   assert.equal(brushAt(point.x, point.y), brushAt(concealed.x, concealed.y))
@@ -88,28 +91,28 @@ test('vision follows the ward and its own brush through owner death and expires 
   assert.equal(s.visible(0, concealed), false)
   s.input(h.id, { ward: point })
   s.tick()
-  s.damage(s.heroes[9], h, h.hp)
+  s.damage(s.heroes[9], h, h.hp, true)
   assert.equal(s.visible(0, concealed), true)
   assert.equal(s.visible(0, exposed), true)
   assert.equal(s.visible(0, otherBrush), false)
   s.input(h.id, { ward: { x: 15, y: 105 } })
   s.input(1, { ward: { x: 1, y: 2 } })
-  s.damage(s.heroes[9], s.heroes[1], s.heroes[1].hp)
+  s.damage(s.heroes[9], s.heroes[1], s.heroes[1].hp, true)
   s.tick()
   assert.equal(s.snapshot(0).wards.length, 1)
-  assert.equal(s.snapshot(0).units[h.id].wardCd, 89.95)
+  assert.equal(s.snapshot(0).units[h.id].wardCd, ward.cooldown - s.time)
   step(s, ward.duration * 20 - 2)
   assert.equal(s.visible(0, concealed), true)
   s.tick()
   assert.deepEqual(s.snapshot(0).wards, [])
   assert.equal(s.visible(0, exposed), false)
   assert.equal(s.visible(0, concealed), false)
-  assert.equal(s.snapshot(0).units[h.id].wardCd, ward.cooldown - ward.duration)
-  step(s, (ward.cooldown - ward.duration) * 20)
+  assert.equal(s.snapshot(0).units[h.id].wardCd, ward.cooldown - s.time)
+  step(s, Math.round((ward.cooldown - s.time) * 20))
   assert.equal(h.wardCd, 0)
   s.input(h.id, { ward: map.spawns[0] })
   s.tick()
-  assert.equal(h.wardCd, ward.cooldown)
+  assert.equal(s.snapshot(0).units[h.id].wardCd, ward.cooldown - .05)
 })
 
 test('seat ownership, valid partial input, auto purchase and takeover', () => {
@@ -126,9 +129,12 @@ test('seat ownership, valid partial input, auto purchase and takeover', () => {
   assert.equal(h.cd[0], 0)
   s.input(2, { x: 0, y: 0, auto: true })
   const initialSpeed = h.speed
+  const first = nextPurchase(h)
+  assert.equal(first, 1001)
+  assert.ok(items[recommend(h.type)[0]].from.includes(first))
   step(s, 360)
-  assert.deepEqual(h.items, [recommend(h.type)[0]])
-  assert.equal(h.gold, 500 + 3 * 18 - items[h.items[0]].cost)
+  assert.deepEqual(h.items, [first])
+  assert.equal(h.gold, 500 + 3 * 18 - 300)
   assert.ok(h.speed > initialSpeed)
   s.input(2, { auto: false, x: 1, attack: true })
   s.setBot(2, true)
@@ -139,28 +145,63 @@ test('seat ownership, valid partial input, auto purchase and takeover', () => {
   assert.deepEqual(h._input, { x: 0, y: 0, attack: false, priority: 'hero', casts: new Map() })
 })
 
+test('only double-click orders buy missing components and the server prefers a finished item', () => {
+  const s = match()
+  const h = s.heroes[0]
+  h.gold = 600
+  s.input(0, { buy: 6610 })
+  s.tick()
+  assert.deepEqual(h.items, [])
+  s.input(0, { buy: 6610, buyParts: true, auto: true })
+  s.tick()
+  assert.deepEqual(h.items, [1036, 2022])
+  assert.equal(h.gold, 0)
+  assert.equal(h.auto, false)
+  assert.deepEqual(s.events.filter(e => e.kind === 'buy').map(e => e.value), [1036, 2022])
+  s.input(0, { undo: true })
+  s.tick()
+  assert.deepEqual(h.items, [])
+  assert.equal(h.gold, 600)
+  h.gold = 3100
+  s.input(0, { buy: 6610, buyParts: true })
+  s.tick()
+  assert.deepEqual(h.items, [6610])
+  assert.equal(h.gold, 0)
+  Object.assign(h, { x: 75, y: 75, gold: 500 })
+  s.input(0, { buy: 3078, buyParts: true })
+  s.tick()
+  assert.deepEqual(h.items, [6610])
+  assert.equal(h.gold, 500)
+})
+
 test('store enforces ownership, affordability, uniqueness and the six-slot limit', () => {
   const s = match(),
     h = s.heroes[0]
-  s.input(0, { buy: 1 })
+  s.input(0, { buy: 3072 })
   s.tick()
   assert.equal(h.items.length, 0)
+  assert.equal(h.gold, 500)
   h.gold = 10000
-  for (const i of [0, 0, 1, 2, 3, 4, 5, 6]) {
+  // Boots and completed legendary items are unique, loose components may repeat.
+  for (const i of [1001, 1001, 3072, 3072, 3024, 1042, 1042, 1033, 1052]) {
     s.input(0, { buy: i })
     s.tick()
   }
-  assert.deepEqual(h.items, [0, 1, 2, 3, 4, 5])
+  assert.deepEqual(h.items, [1001, 3072, 3024, 1042, 1042, 1033])
   assert.equal(h.gold, 10000 - h.items.reduce((sum, i) => sum + items[i].cost, 0))
-  assert.equal(h.cdr, 0.1)
-  assert.equal(h.armor, 0.08)
-  assert.equal(h.lifesteal, 0.12)
+  assert.ok(Math.abs(h.cdr - 10 / 110) < 1e-10)
+  assert.equal(h.gearStats.armor, 25)
+  assert.equal(h.gearStats.mr, 20)
+  assert.equal(h.gearStats.attackSpeed, 0.2)
+  assert.equal(h.armor, heroes[h.type].armor + 25)
+  assert.equal(h.mr, heroes[h.type].mr + 20)
+  assert.equal(h.lifesteal, 0.15)
   assert.equal(s.heroes[1].items.length, 0)
 })
 
 test('snapshots conceal remote movement and purchases, brush breaks sight until attack', () => {
   const s = match()
-  s.input(6, { buy: 0 })
+  s.input(6, { buy: 1001 })
   s.tick()
   assert.ok(s.snapshot(0).events.every((e) => e.kind !== 'buy'))
   assert.ok(s.snapshot(1).events.some((e) => e.kind === 'buy'))
@@ -174,7 +215,7 @@ test('snapshots conceal remote movement and purchases, brush breaks sight until 
   assert.equal(snap.units[6].y, -1)
   const enemyStart = enemy.x
   s.input(enemy.id, { attack: true })
-  h.x = 73
+  h.x = 72
   waitForEvent(s, enemy.id, 'attack')
   assert.equal(s.snapshot(0).units[6].x, enemyStart)
   assert.equal(h.hp, h.maxHp)
@@ -195,10 +236,10 @@ test('recall interruption, shield absorption, assists and respawn lifecycle', ()
   step(s, 40)
   assert.ok(h.recall > 1)
   s.shield(h, 100, 3)
-  assert.equal(s.damage(s.heroes[5], h, 130), 30)
+  assert.equal(s.damage(s.heroes[5], h, 180), Math.round(180 * 100 / (100 + h.armor)) - 100)
   assert.equal(h.recall, 0)
   const before = s.heroes[6].gold
-  s.damage(s.heroes[6], h, h.maxHp)
+  s.damage(s.heroes[6], h, h.maxHp, true)
   assert.equal(s.events.find((e) => e.kind === 'kill').gold, s.heroes[6].gold - before)
   assert.equal(h.hp, 0)
   assert.equal(h.d, 1)
@@ -297,8 +338,9 @@ test('camp timer, individual buffs and team boss buffs survive snapshot serializ
     h = s.heroes[0]
   assert.deepEqual(s.snapshot(1).epics, { dragon: 75, titan: 140 })
   const blue = s.units.find((u) => u.type === 'blue')
-  s.damage(h, blue, blue.maxHp)
-  assert.equal(h.cdr, 0.15)
+  s.damage(h, blue, blue.maxHp, true)
+  assert.equal(h.abilityHaste, 10)
+  assert.equal(h.cdr, 10 / 110)
   assert.equal(s.heroes[1].cdr, 0)
   step(s, 1500)
   assert.equal(h.cdr, 0)
@@ -308,17 +350,24 @@ test('camp timer, individual buffs and team boss buffs survive snapshot serializ
   assert.equal(s.snapshot(0).epics.dragon, 0)
   s.stun(dragon, 3)
   assert.equal(dragon.stun, 0)
-  s.damage(h, dragon, dragon.maxHp)
+  s.damage(h, dragon, dragon.maxHp, true)
   assert.equal(s.snapshot(1).epics.dragon, 100)
   assert.ok(s.heroes.every((u) => (u.team === 0) === !!u.buffs.dragon))
   assert.ok(s.snapshot(1).events.some((e) => e.kind === 'boss'))
 })
 
-test('a complete 5v5 bot match reaches a legal result with all combat systems active', () => {
+test('a complete 5v5 bot match reaches a legal result with all combat systems active', (t) => {
+  // Equipment grants critical strikes. Keep attack rolls reproducible for this match.
+  let seed = 2624
+  t.mock.method(Math, 'random', () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 2 ** 32
+  })
   const s = match(true),
     seen = new Set()
-  // Allow all three siege-wave phases.
-  for (let i = 0; i < 20 * 60 * 30 && s.winner === null; i++) {
+  // Both junglers now carry Smite and companions. Exercise the last wave
+  // phase (30:05 onward) all the way through destruction of the losing core.
+  for (let i = 0; i < 20 * 60 * 45 && s.winner === null; i++) {
     s.tick()
     for (const e of s.events) seen.add(e.kind)
     if (i % 50) continue
@@ -339,6 +388,7 @@ test('a complete 5v5 bot match reaches a legal result with all combat systems ac
     }
   }
   assert.ok(s.winner === 0 || s.winner === 1)
+  for (const jungler of s.heroes.filter(h => h.lane === 1)) assert.ok(jungler.jungleTreats >= 15)
   assert.ok(['attack', 'cast', 'damage', 'heal', 'kill', 'boss', 'tower', 'buy'].every((k) => seen.has(k)))
   const defeated = s.structures.find((u) => u.kind === 'core' && !u.hp)
   assert.deepEqual([defeated.x, defeated.y], [map.cores[1 - s.winner].x, map.cores[1 - s.winner].y])
@@ -402,8 +452,12 @@ test('a touch attack shorter than one tick lands exactly once', () => {
   const foe = Object.assign(s.heroes[5], { x: 64, y: 60 })
   s.input(h.id, { attack: true, target: null, priority: 'hero' })
   s.input(h.id, { attack: false, target: null })
-  step(s, 22)
-  assert.equal(foe.maxHp - foe.hp, h.atk)
+  const hit = waitForEvent(s, h.id, 'damage')
+  assert.equal(hit.value, Math.round(h.atk * 100 / (100 + foe.armor)))
+  for (let i = 0; i < 36; i++) {
+    s.tick()
+    assert.ok(!s.events.some(e => e.src === h.id && e.kind === 'attack'))
+  }
 })
 
 test('rapid skills keep input order and latest aim, skipping unusable casts within the same tick', () => {
@@ -472,7 +526,7 @@ test('stop, recall, stun and death discard pending casts', () => {
       s.stun(h, 0.05)
       s.input(h.id, heal)
     } else if (action === 'death') {
-      s.damage(s.heroes[5], h, h.hp)
+      s.damage(s.heroes[5], h, h.hp, true)
       h.respawn = 0.05
     } else s.input(h.id, { [action]: true })
     step(s, 3)
@@ -524,17 +578,25 @@ test('all hero level curves cap at 18, auto-learning the ultimate at 6, 11 and 1
     assert.equal(h.maxHp, def.hp)
     assert.equal(h.maxMana, def.mana)
     assert.equal(h.atk, def.atk)
-    assert.equal(h.manaRegen, [1.45, 1.4, 1.8, 1.46, 2.3, 1.6, 10, 1.6][h.type])
+    assert.equal(h.manaRegen, def.manaRegen)
+    let increments = 0
     s.input(h.id, { autoLearn: true })
     for (let level = 2; level <= 18; level++) {
       s.gainXp(h, h.nextXp - h.xp)
       assert.equal(h.level, level)
       assert.equal(h.points, 0)
       assert.equal(h.ranks[2], Math.floor((level - 1) / 5))
-      assert.equal(h.maxMana, h.type === 6 ? 200 : def.mana + 22 * (level - 1))
-      assert.equal(h.maxHp, Math.round(def.hp * (1 + 0.062 * (level - 1))))
-      assert.equal(h.atk, Math.round(def.atk * (1 + 0.06 * (level - 1))))
-      assert.equal(h.manaRegen, h.type === 6 ? 10 : def.manaRegen + 0.16 * (level - 1))
+      increments += 0.72 + (level - 2) * 0.035
+      const expected = key => def[key] + increments * def.growth[key]
+      assert.equal(h.maxMana, Math.round(expected('mana') + 1e-9))
+      assert.equal(h.maxHp, Math.round(expected('hp') + 1e-9))
+      for (const key of ['atk', 'hpRegen', 'manaRegen', 'armor', 'mr']) {
+        assert.ok(Math.abs(h[key] - expected(key)) < 1e-8, def.name + ' ' + key)
+      }
+      const speed = 1 / def.interval + def.attackSpeedRatio * increments * def.growth.attackSpeed
+      assert.ok(Math.abs(1 / h.interval - speed) < 1e-8)
+      assert.equal(h.atk, h.baseAtk)
+      assert.equal(h.maxHp, h.baseHp)
     }
     assert.equal(h.nextXp, 0)
     assert.deepEqual(h.ranks, [5, 5, 3, 5])
@@ -546,29 +608,32 @@ test('store is limited to fountain or death and refunds only an owned purchase o
   const h = s.heroes[0]
   h.gold = 1500
   const baseMana = h.maxMana
-  s.input(0, { buy: 3 })
+  s.input(0, { buy: 3802 })
   s.tick()
-  assert.equal(h.maxMana, baseMana + items[3].mana)
+  assert.equal(h.maxMana, baseMana + 300)
+  assert.equal(h.gold, 300)
   Object.assign(h, { x: 60, y: 60 })
-  s.input(0, { buy: 0, sell: 3, auto: true })
+  s.input(0, { buy: 1001, sell: 3802, auto: true })
   step(s, 7)
   assert.equal(s.snapshot(0).units[0].canShop, false)
-  assert.deepEqual(h.items, [3])
-  s.damage(s.heroes[5], h, h.hp)
+  assert.deepEqual(h.items, [3802])
+  s.damage(s.heroes[5], h, h.hp, true)
   assert.equal(s.snapshot(0).units[0].canShop, true)
-  s.input(0, { sell: 3 })
+  s.input(0, { sell: 3802 })
   s.tick()
   assert.ok(!h.auto)
   assert.equal(h.maxMana, baseMana)
   assert.deepEqual(h.items, [])
-  s.input(0, { sell: 3, buy: 0 })
+  assert.equal(salePrice(3802), 840)
+  assert.equal(h.gold, 300 + 840)
+  s.input(0, { sell: 3802, buy: 1055 })
   s.tick()
-  assert.deepEqual(h.items, [0])
-  assert.equal(h.gold, 1500 - items[3].cost + 504 - items[0].cost)
+  assert.deepEqual(h.items, [1055])
+  assert.equal(h.gold, 300 + 840 - 450)
   const before = h.gold
-  s.input(0, { sell: 0 })
+  s.input(0, { sell: 1055 })
   s.tick()
-  assert.equal(h.gold - before, 245)
+  assert.equal(h.gold - before, 180)
 })
 
 test('last hits grant CS and most of the gold, nearby allies share experience', () => {

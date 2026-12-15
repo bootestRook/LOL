@@ -1,24 +1,25 @@
 // Run after npm run build. Advance the private match one tick per trinket action.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright'
 import { createGameServer } from '../server/index.js'
 import { Simulation } from '../server/simulation.js'
+import { placeWard } from '../server/items/vision.js'
 import { map } from '../shared/map.js'
 import { trinkets } from '../shared/vision.js'
 import { startSolo } from './draft-test.js'
 
 const output = 'work/trinkets-qa'
 await mkdir(output, { recursive: true })
-const gear = [0, 1, 2, 3, 4, 5]
+const gear = [1001, 1027, 1033, 1036, 1042, 1052]
 const { snapshot, tick, input } = Simulation.prototype
 let match
 Simulation.prototype.snapshot = function (team) {
   this.snapshot = snapshot
   for (const hero of this.heroes) this.setBot(hero.id, false)
   this.time = 5
-  const me = Object.assign(this.heroes[0], { level: 8, gold: 20000 })
+  const me = Object.assign(this.heroes[0], { level: 8, gold: 20000, spells: [0, 1] })
   for (const item of gear) this.buy(me, item)
   me.gold = 0
   const foe = Object.assign(this.heroes[5], { x: 41.7, y: 59.65 }) // West river brush
@@ -37,10 +38,7 @@ Simulation.prototype.snapshot = function (team) {
 }
 
 const server = createGameServer()
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 async function play(touch) {
   const viewport = touch ? { width: 844, height: 390 } : { width: 1280, height: 720 }
   const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch })
@@ -102,11 +100,12 @@ async function play(touch) {
   await shop(false)
   await page.waitForSelector('#panels', { state: 'hidden' })
   if (touch) {
-    foe.ward = { id: foe.id, x: 65, y: 60, remaining: 60 }
+    placeWard(foe, { id: foe.id, x: 64, y: 60, remaining: 90 })
     await page.tap('#ward')
     await page.waitForSelector('#ward.waiting')
     assert.equal(me.sweep, trinkets.sweep.duration)
-    assert.equal(foe.ward, null)
+    assert.ok(foe.ward.disabled && foe.ward.revealed)
+    assert.equal(foe.ward.hp, 3)
     await shot('touch-sweep')
   } else {
     assert.ok(!sim.visible(me.team, foe))
@@ -121,12 +120,13 @@ async function play(touch) {
     await shot('far')
   }
   assert.equal(me.ward, null)
-  assert.equal(me.wardCd, trinkets[me.trinket].cooldown)
+  assert.equal(me.wardCharges, 0)
+  assert.ok(me.wardCd > me.wardCooldown - 1 && me.wardCd <= me.wardCooldown)
   Object.assign(me, map.spawns[me.team])
   await page.waitForSelector('#shop.available')
   await shop(true)
   await equip('ward')
-  assert.ok(me.wardCd > trinkets.ward.cooldown - 1, 'Swapping must preserve cooldown progress')
+  assert.ok(me.wardCd > me.wardCooldown - 1, 'Swapping must preserve cooldown progress')
   assert.deepEqual(errors, [])
   await page.close()
 }

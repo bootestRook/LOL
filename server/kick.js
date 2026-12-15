@@ -1,17 +1,21 @@
 import { contact, kickLanding, mobile } from '../shared/aim.js'
 import { heroes } from '../shared/data.js'
+import { effectValue, tide } from '../shared/skill-values.js'
 import { cancelAttack } from './attacks.js'
 import { areaDamage, stopDash } from './tide.js'
+import { blockSpell } from './items/defense.js'
+import { onControl } from './equipment.js'
 
 export function kickDamage(hero, rank = hero.ranks[2]) {
-  return 150 + 200 * (rank - 1) + 2 * (hero.atk - hero.baseAtk)
+  return effectValue(hero, tide.R.damage, rank)
 }
 
 // Knockups ignore tenacity. Epic monsters still take the collision damage.
-function lift(unit) {
+export function lift(sim, hero, unit, duration = 1) {
   if (unit.type === 'dragon' || unit.type === 'titan') return
-  unit.airborne = 1
+  unit.airborne = Math.max(unit.airborne, duration)
   if (unit.kind !== 'hero') return
+  onControl(sim, hero, unit, true)
   stopDash(unit)
   cancelAttack(unit)
   unit.recall = 0
@@ -21,14 +25,15 @@ function lift(unit) {
   Object.assign(unit._input, { tapUntil: 0, recall: false, ward: null })
 }
 
+const { kickRadius } = heroes[6].skills[2]
 function collide(sim, k, from) {
-  const { kickRadius } = heroes[k.hero.type].skills[2]
   for (const u of sim.units) {
     if (!u.hp || u.untargetable || !mobile(u) || u.team === k.hero.team || k.hit.has(u.id)) continue
     if (contact(u, from, k.target, kickRadius) === Infinity) continue
     k.hit.add(u.id)
-    lift(u)
-    areaDamage(sim, k.hero, u, k.damage)
+    if (u.kind === 'hero' && blockSpell(sim, k.hero, u)) continue
+    lift(sim, k.hero, u)
+    areaDamage(sim, k.hero, u, k.damage, 2, k.maskDamage)
   }
 }
 
@@ -39,7 +44,8 @@ export function kick(sim, hero, target, rank) {
   }
 
   // Resolve direction only after the windup, including any last-frame Flash.
-  lift(target)
+  if (blockSpell(sim, hero, target)) return
+  lift(sim, hero, target)
   const { x, y } = target
   if (x !== hero.x || y !== hero.y) hero.angle = Math.atan2(y - hero.y, x - hero.x)
   const end = kickLanding(hero, target)
@@ -47,11 +53,11 @@ export function kick(sim, hero, target, rank) {
   target._landingAt = sim.time + flight
   const damage = kickDamage(hero, rank)
   const bonus = Math.max(0, target.maxHp - target.baseHp) * (9 + 3 * rank) / 100
-  const k = { hero, target, x, y, end, flight, elapsed: 0, damage: damage + bonus, hit: new Set([target.id]) }
+  const k = { hero, target, x, y, end, flight, elapsed: 0, damage: damage + bonus, maskDamage: hero.maskDamage, hit: new Set([target.id]) }
   sim.kicks.push(k)
   sim.emit('tideHit', { src: hero.id, target: target.id, skill: 2, x, y, tx: end.x, ty: end.y, flight })
   sim.callForHelp(target, hero)
-  areaDamage(sim, hero, target, damage)
+  areaDamage(sim, hero, target, damage, 2)
   collide(sim, k, target)
 }
 

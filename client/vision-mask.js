@@ -19,7 +19,7 @@ export function clearSight(ctx, team, units, wards, reveals, light) {
   for (const u of units) {
     if (u.team === team && u.hp && u.kind !== 'keg' && !structure(u)) light(u, visionRadius(u))
   }
-  for (const w of wards) light(w, ward.radius)
+  for (const w of wards) if (!w.trace && !w.enemy && !w.disabled) light(w, w.radius ?? ward.radius)
 
   // Cover grass again, then lift only the part each source can actually see.
   ctx.globalCompositeOperation = 'source-over'
@@ -37,7 +37,11 @@ export function clearSight(ctx, team, units, wards, reveals, light) {
     if (structure(u)) light(u, visionRadius(u))
     else inside(u, visionRadius(u), brushAt(u.x, u.y))
   }
-  for (const w of wards) inside(w, ward.radius, brushAt(w.x, w.y))
+  for (const w of wards) {
+    if (w.trace || w.enemy || w.disabled) continue
+    if (w.far) light(w, w.radius)
+    else inside(w, w.radius ?? ward.radius, brushAt(w.x, w.y))
+  }
   for (const p of reveals ?? []) {
     if (p.radius) light(p, p.radius)
     else inside(p, brushReveal.radius, p.brush)

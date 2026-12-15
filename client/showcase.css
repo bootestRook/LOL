@@ -83,6 +83,13 @@
   font: 400 clamp(55px, min(9vw, 15dvh), 180px) / 1.08 var(--brush);
   color: #fff4d6;
 }
+#showcase .hero-forms {
+  justify-content: flex-start;
+  margin-top: 0.8em;
+}
+#showcase .hero-forms button {
+  font-size: clamp(13px, 1em, 21px);
+}
 .show-roster,
 .show-motion,
 .show-options,
@@ -102,7 +109,7 @@
 .show-roster {
   bottom: 8%;
   left: 5.8vw;
-  gap: calc(0.22 * var(--cell));
+  gap: .6vw;
   max-width: 35vw;
 }
 .show-roster button,
@@ -225,11 +232,11 @@
     font-size: 11vw;
   }
   .show-roster {
-    inset-inline: 48px 12px;
+    inset-inline: 44px 6px;
     max-width: none;
     bottom: auto;
     top: 5%;
-    gap: 2vw;
+    gap: 1vw;
     justify-content: center;
   }
   .show-back {
@@ -273,7 +280,7 @@
     width: min(5.3vw, 40px);
   }
 }
-@media (orientation: landscape) and (max-width: 720px) {
+@media (orientation: landscape) and (max-width: 820px) {
   #showcase .show-title {
     bottom: calc(8% + 2 * var(--cell));
   }

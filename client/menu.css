@@ -380,6 +380,37 @@ img {
   font-size: 15px;
   letter-spacing: 0.08em;
 }
+.hero-forms {
+  display: flex;
+  justify-content: center;
+  pointer-events: auto;
+}
+.hero-forms button {
+  background: #061729ed;
+  border: 1px solid #596d7c;
+  color: #bdd0da;
+  font: 700 15px var(--serif);
+  padding: 0.48em 1.35em;
+}
+.hero-forms button + button { margin-left: -1px }
+.hero-forms [aria-pressed=true] {
+  position: relative;
+  color: var(--gold);
+  border-color: #d8b777;
+  background: linear-gradient(#295357, #12343e);
+  box-shadow: inset 0 0 0 2px #071b24;
+}
+.dialog:has(> .hero-forms) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dialog .hero-forms { margin-bottom: 12px }
+.hero-forms + .spell-list {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
 .spell-list > div,
 .qr {
   display: flex;

@@ -45,25 +45,22 @@ export function shareKillXp(sim, team, victim, attackers) {
   }
 }
 
-const campScale = [1, 1, 1.25, 1.3, 1.35, 1.4, 1.45, 1.5]
 
 export function shareMonsterXp(sim, source, monster) {
   if (monster.type === 'titan') {
     // This map's team objective spawns much earlier and more often than Baron.
-    for (const h of sim.heroes) if (h.team === source.team) sim.gainXp(h, 140)
+    for (const h of sim.heroes) if (h.team === source.team) sim.gainXp(h, monster.xp)
     return
   }
   if (monster.type === 'dragon') {
     const nearby = sim.heroes.filter((h) => h.team === source.team && h.hp && distSq(h, monster) <= 16 ** 2)
-    const bounty = 160 + 20 * Math.max(0, monster.level - 6)
-    for (const h of nearby) sim.gainXp(h, bounty / nearby.length)
+    for (const h of nearby) sim.gainXp(h, monster.xp / nearby.length)
     return
   }
   if (source.kind !== 'hero') return
   // A single monster represents a whole camp. The jungle role or Smite
   // supplies the companion's XP bonuses without requiring a pet item.
-  const base = monster.type === 'small' ? 105 : 95
-  let xp = base * campScale[Math.min(monster.level, 8) - 1]
+  let xp = monster.xp
   if (source.lane === 1 || source.spells.some((i) => summoners[i].spell === 'smite')) {
     xp += source._clearedCamp ? 80 : 230
     source._clearedCamp = true

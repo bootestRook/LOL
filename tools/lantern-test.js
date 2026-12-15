@@ -1,11 +1,12 @@
 // Run after npm run build. Only these two private rooms use a paused simulation clock.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright'
 import { createCamera } from '../client/camera.js'
 import { createGameServer } from '../server/index.js'
 import { Simulation } from '../server/simulation.js'
+import { manaCost } from '../shared/data.js'
 import { map } from '../shared/map.js'
 import { startSolo } from './draft-test.js'
 
@@ -17,9 +18,11 @@ Simulation.prototype.snapshot = function (team) {
   this.snapshot = snapshot
   for (const h of this.heroes) this.setBot(h.id, false)
   this.time = 5
-  const me = Object.assign(this.heroes[0], { level: 13, points: 13, silver: 500, gold: 1600 })
+  const me = Object.assign(this.heroes[0], { silver: 500, gold: 3350 })
+  while (me.level < 13) this.gainXp(me, me.nextXp)
   assert.equal(me.type, 5)
-  this.buy(me, 0) // Equip boots at the fountain and recompute the level 13 stats.
+  this.buy(me, 1001)
+  assert.equal(me.gold, 3050)
   Object.assign(me, { x: 60, y: 60 })
   for (const learn of [1, 0, 3, 0, 0, 2, 0, 1, 0, 1, 2, 1, 1]) this.input(me.id, { learn })
   const foe = Object.assign(this.heroes[5], { x: 68, y: 60 })
@@ -40,10 +43,7 @@ Simulation.prototype.snapshot = function (team) {
 }
 
 const server = createGameServer()
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 async function play(touch) {
   const viewport = touch ? { width: 844, height: 390 } : { width: 1280, height: 720 }
   const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch })
@@ -101,7 +101,8 @@ async function play(touch) {
   })
   const cast = (i) => (cmd) => cmd.cast?.skill === i
   await page.waitForSelector('#charges:text-is("5")')
-  assert.equal(await page.textContent('[data-skill="0"] small'), '30')
+  assert.equal(me.ranks[0], 5)
+  assert.equal(await page.textContent('[data-skill="0"] small'), String(manaCost(me, 0)))
   if (touch) {
     const cdp = await page.context().newCDPSession(page)
     const finger = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
@@ -199,13 +200,16 @@ async function play(touch) {
     await advance(1)
     assert.deepEqual(me.upgrades, [true, false, false])
     assert.equal(me.silver, 8)
-    await click('[data-item="10"]')
+    await click('.ys-cards [data-item="3508"]')
     await page.waitForSelector('[data-op="buy"]:enabled')
+    assert.match(await page.locator('[data-op="buy"]').textContent(), /3050/)
     await screenshot('item')
-    await issue(() => click('[data-op="buy"]'), (cmd) => cmd.buy === 10)
+    await issue(() => click('[data-op="buy"]'), (cmd) => cmd.buy === 3508)
     await advance(1)
+    assert.deepEqual(me.items, [1001, 3508])
     assert.equal(me.crit, 0.25)
-    assert.equal(me.ap, 40)
+    assert.equal(me.gearStats.atk, 50)
+    assert.equal(me.gearStats.abilityHaste, 20)
     await keyboard.press('KeyP')
     await page.waitForSelector('#panels', { state: 'hidden' })
     const spot = onMap(foe.x, foe.y)

@@ -1,12 +1,13 @@
 // Run after npm run build. Only the clock and initial match setup are controlled here.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright'
 import { createCamera } from '../client/camera.js'
 import { createGameServer } from '../server/index.js'
 import { Simulation } from '../server/simulation.js'
 import { skillKeys } from '../shared/data.js'
+import { effectValue, tide } from '../shared/skill-values.js'
 import { startSolo } from './draft-test.js'
 
 const output = 'work/tide-qa'
@@ -18,7 +19,8 @@ Simulation.prototype.snapshot = function (team) {
   for (const hero of this.heroes) this.setBot(hero.id, false)
   this.time = 5
   // Leave a point available so a mistaken upgrade on Alt+W is observable.
-  const me = Object.assign(this.heroes[0], { x: 60, y: 60, level: 7, points: 7 })
+  const me = Object.assign(this.heroes[0], { x: 60, y: 60 })
+  while (me.level < 7) this.gainXp(me, me.nextXp)
   assert.equal(me.type, 6)
   for (const learn of [0, 3, 1, 0, 0, 2]) this.input(me.id, { learn })
   const foe = Object.assign(this.heroes[5], { x: 65.5, y: 60 })
@@ -40,10 +42,7 @@ Simulation.prototype.snapshot = function (team) {
 }
 
 const server = createGameServer()
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 async function play(touch, earlyRecasts = false) {
   const viewport = touch ? { width: 844, height: 390 } : { width: 1280, height: 720 }
   const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch })
@@ -245,7 +244,8 @@ async function play(touch, earlyRecasts = false) {
     await advance(1)
     assert.equal(commands.slice(start).some(cmd => cmd.learn != null), false)
     assert.equal(events.filter(e => e.kind === 'cast' && e.skill === 3).at(-1).target, me.id)
-    assert.deepEqual([me.points, me.ranks[3], me.shield, ally.shield], [1, 1, 60, 0])
+    const shield = Math.round(effectValue(me, tide.W.shield, 1))
+    assert.deepEqual([me.points, me.ranks[3], me.shield, ally.shield], [1, 1, shield, 0])
     assert.ok(!me._dash)
     await advance(8)
     assert.deepEqual([me.x, me.y], position)

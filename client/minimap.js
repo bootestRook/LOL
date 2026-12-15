@@ -4,6 +4,7 @@ import { destination, smartAim, structure } from '../shared/aim.js'
 import { farLocation, trinkets } from '../shared/vision.js'
 import { head } from './ui.js'
 import { clearSight } from './vision-mask.js'
+import { controlledHero } from './player-motion.js'
 import { parapet } from './environment/paving.js'
 
 const size = map.size
@@ -209,16 +210,26 @@ function epic(c, { x, y, kind }, timer, fontSize) {
   }
 }
 
-function portrait(c, x, y, image, color, angle) {
+function portrait(c, unit, image, color, angle) {
+  const { x, y } = unit
   const r = angle === undefined ? 4.9 : 5.4
-  circle(c, x, y, r + 1.5, color, ink, 0.88)
-  if (image.naturalWidth) {
-    c.save()
-    circle(c, x, y, r, null, ink, 0.35)
-    c.clip()
-    c.imageSmoothingQuality = 'high'
-    c.drawImage(image, x - r, y - r, r * 2, r * 2)
-    c.restore()
+  if (unit.owner != null) {
+    // The controlled arrow follows the mask, even when it borrows an enemy's form.
+    tile(c, x, y, r + 1.6, color, ink)
+    tile(c, x, y, r, '#7b1f22')
+    c.fillStyle = '#fff4d2'
+    c.font = 'bold 5.5px sans-serif'
+    c.fillText('偶', x, y + .25)
+  } else {
+    circle(c, x, y, r + 1.5, color, ink, 0.88)
+    if (image.naturalWidth) {
+      c.save()
+      circle(c, x, y, r, null, ink, 0.35)
+      c.clip()
+      c.imageSmoothingQuality = 'high'
+      c.drawImage(image, x - r, y - r, r * 2, r * 2)
+      c.restore()
+    }
   }
   if (angle !== undefined) {
     c.save()
@@ -266,7 +277,10 @@ function preview(c, { x, y }, radius) {
   circle(c, x, y, 0.95, '#fffde4', ink, 0.45)
 }
 
-function wardMarker(c, { x, y }) {
+function wardMarker(c, { x, y, trace, disabled, enemy, control, far, remaining }) {
+  if (trace) return
+  const tint = enemy ? '#ff6059' : disabled ? '#83989b' : control ? '#ffd78e' : far ? '#6acbff' : '#32ffcb'
+  if (far && remaining) circle(c, x, y, 7 - remaining, null, tint, 1)
   c.beginPath()
   c.moveTo(x, y - 3.4)
   c.lineTo(x + 1.3, y - 1.3)
@@ -279,10 +293,10 @@ function wardMarker(c, { x, y }) {
   c.closePath()
   c.fillStyle = ink
   c.fill()
-  c.strokeStyle = '#b3ffe7'
+  c.strokeStyle = tint
   c.lineWidth = 0.7
   c.stroke()
-  circle(c, x, y, 1.1, '#32ffcb')
+  circle(c, x, y, 1.1, tint)
 }
 
 export function createMinimap(canvas, team) {
@@ -349,19 +363,18 @@ export function createMinimap(canvas, team) {
         circle(c, x, y, unit.type === 'small' ? 1.35 : 1.95, '#ffca59', ink, 0.55)
       }
     }
-    let player
+    const player = controlledHero(state.units, myId)
     for (const u of state.units) {
-      if (u.kind !== 'hero' || u.hidden || u.hp <= 0) continue
-      if (u.id === myId) player = u
-      else portrait(c, u.x, u.y, faces[u.type], color(u))
+      if (u.kind !== 'hero' || u.hidden || u.hp <= 0 || u === player) continue
+      portrait(c, u, faces[u.type], color(u))
     }
-    if (player) {
+    if (player.hp) {
       if (goal) waypoint(c, goal)
-      portrait(c, player.x, player.y, faces[player.type], colors.me, player.angle)
+      portrait(c, player, faces[player.type], colors.me, player.angle)
     }
     for (const p of signals) ping(c, p.x, p.y, p)
-    const skill = player && aim?.skill >= 0 && skillFor(player, aim.skill)
-    if (player?.trinket === 'far' && aim?.skill === -2 && !aim.cancel) {
+    const skill = player.hp && aim?.skill >= 0 && skillFor(player, aim.skill)
+    if (player.hp && player.trinket === 'far' && aim?.skill === -2 && !aim.cancel) {
       const point = aim.ground ?? { x: player.x + aim.x, y: player.y + aim.y }
       circle(c, player.x, player.y, trinkets.far.range, null, '#91deffd9', 0.7)
       preview(c, farLocation(player, point), trinkets.far.radius)

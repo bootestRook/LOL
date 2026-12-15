@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { playerMotion } from '../client/player-motion.js'

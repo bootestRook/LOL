@@ -1,0 +1,130 @@
+/* Anchor the bottom edge above the status strip, even when Shift adds several rows. */
+#hud .skill-tip {
+  --rule: 1px solid #867655;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(100% + 2.1em);
+  transform: translateX(-50%);
+  width: min(39em, 95vw);
+  padding: 0.5em 0.65em;
+  pointer-events: none;
+  border: 1px solid #c3a367;
+  background: linear-gradient(115deg, #06101cfa, #020811fc 75%);
+  box-shadow: 0 0 0 1px #101a21, inset 0 0 0 1px #342f24, 0 0.35em 1.4em #0006;
+  color: #dae3ec;
+  font: 400 clamp(12px, min(1.05vw, 1.9dvh), 21px) / 1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px #010408;
+}
+#hud .skill-tip.compact {
+  width: max-content;
+}
+#hud .skill-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65em;
+  padding-bottom: 0.55em;
+}
+#hud .skill-head img {
+  height: 3.2em;
+  width: 3.2em;
+  box-shadow: 0 0 0 1px #7b6b4f;
+}
+#hud .skill-head strong,
+#hud .menu-name {
+  color: #fff9ee;
+  font-size: 1.15em;
+  font-weight: 500;
+}
+#hud .menu-name span {
+  float: right;
+}
+#hud .menu-note {
+  margin-top: 0.4em;
+  padding-top: 0.4em;
+  border-top: var(--rule);
+  color: #b4bfca;
+}
+#hud .skill-meta {
+  color: #dfc38a;
+  font-size: 0.91em;
+}
+#hud .skill-cost {
+  margin-left: auto;
+  text-align: right;
+  color: #f6f3ed;
+  white-space: nowrap;
+}
+#hud .skill-cost div {
+  color: #b9ccdf;
+}
+#hud .skill-tip svg {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.14em 0 0.24em;
+  vertical-align: -0.13em;
+  stroke-width: 2.25;
+}
+#hud .skill-cost svg {
+  margin-right: 0;
+  color: #d7dfe8;
+}
+#hud .skill-body {
+  padding: 0.45em 0;
+  border-block: var(--rule);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+#hud .skill-body b {
+  font-weight: 600;
+}
+#hud .skill-physical, #hud .skill-attack { color: #ff9b75; }
+#hud .skill-magic { color: #55ceff; }
+#hud .skill-pure { color: #fff; }
+#hud .skill-heal, #hud .scale-maxHp, #hud .scale-bonusHp, #hud .scale-ownerBonusHp { color: #70e6ad; }
+#hud .skill-shield, #hud .skill-guard { color: #86deee; }
+#hud .skill-unit { white-space: nowrap; }
+#hud .skill-formula { color: #dad5c9; }
+#hud .scale-ap { color: #b7a2ff; }
+#hud .scale-atk, #hud .scale-bonusAtk { color: #ffb17c; }
+#hud .skill-hint {
+  padding-top: 0.45em;
+  text-align: right;
+  color: #b9c5d0;
+  font-size: 0.97em;
+}
+#hud .skill-hint b {
+  color: #e4e8ee;
+  font-weight: 500;
+}
+#hud .skill-note {
+  padding-top: 0.42em;
+  color: #adbccd;
+  text-wrap: pretty;
+  font-size: 0.94em;
+}
+#hud .skill-levels {
+  padding-top: 0.45em;
+  color: #c6d0d9;
+}
+#hud .skill-levels div {
+  display: flex;
+  justify-content: space-between;
+  line-height: 1.42;
+}
+#hud .skill-levels span + span {
+  color: #95a3b3;
+  white-space: nowrap;
+}
+#hud .skill-levels b {
+  color: #fff4d2;
+  font-weight: 700;
+}
+@media (max-height: 490px) {
+  #hud .skill-tip {
+    width: min(46em, 95vw);
+    font-size: clamp(10px, 2.5dvh, 12px);
+    line-height: 1.35;
+  }
+}

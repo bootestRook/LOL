@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { map, blocked, brushAt, clearLine, move, pathfind } from '../shared/map.js'
@@ -208,10 +209,11 @@ test('shopping, healing and hostile fountain damage include the rim and stop jus
       sim.tick()
       assert.ok(offset ? ally.hp === 300 : ally.hp > 300)
       assert.ok(offset ? enemy.hp === 300 : enemy.hp < 300)
-      // Buy after measuring health since the first item also grants HP.
-      sim.buy(ally, 0)
-      sim.buy(enemy, 0)
-      assert.deepEqual(ally.items, offset ? [] : [0])
+      const hp = ally.hp
+      sim.buy(ally, 1028)
+      sim.buy(enemy, 1028)
+      assert.deepEqual(ally.items, offset ? [] : [1028])
+      assert.equal(ally.hp, hp + (offset ? 0 : 150))
       assert.deepEqual(enemy.items, [])
     }
   }

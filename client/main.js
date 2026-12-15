@@ -5,7 +5,7 @@ import { preloadHeroes } from './heroes.js'
 import { asset, portrait } from './assets.js'
 import { createOfflineGame } from './offline.js'
 import { heroes, skillKeys, skillOrder, skillFor, defaultSpells, firstWaveAt, waveInterval, cooldownRange } from '../shared/data.js'
-import { $, esc, toast, fullScreen, icon, skillArt, timeText } from './ui.js'
+import { $, esc, toast, fullScreen, icon, skillArt, timeText, heroForms } from './ui.js'
 import { Sound } from './audio.js'
 import { voiceLines } from './announcements.js'
 import { createBattle } from './battle.js'
@@ -56,10 +56,10 @@ addEventListener(
   'keydown',
   (e) => {
     sound.unlock()
-    if (e.key === 'Escape' && battle?.escape(e)) return e.stopImmediatePropagation()
     if (e.key === 'Escape' && !modal.hidden) {
+      e.preventDefault()
       e.stopImmediatePropagation()
-      closeDialog()
+      if (!e.repeat) closeDialog()
     }
     if (e.key === 'Escape' && !battle && modal.hidden && e.target === document.body) e.preventDefault()
   },
@@ -359,29 +359,45 @@ function invite() {
 }
 function details(i, spells = mySeat()?.spells ?? defaultSpells) {
   const h = heroes[i]
-  dialog(
-    h.name + ' · ' + h.role,
-    `<div class="spell-list">${['p', ...skillOrder]
+  function list(puppet) {
+    return ['p', ...skillOrder]
       .map((k) => {
-        const spell = k === 'p' ? h.passive : skillFor({ type: i, spells }, k)
-        const attrs = k === 'p' ? ['被动'] : [skillKeys[k], (spell.charges ? '充能 ' : '') + cooldownRange(spell, k) + ' 秒']
+        const alternate = puppet && k !== 'p' && k < 4
+        const spell = k === 'p' ? h.passive : alternate ? h.puppetSkills[k] : skillFor({ type: i, spells }, k)
+        const attrs = k === 'p' ? ['被动'] : [skillKeys[k]]
+        if (k !== 'p' && spell.cd) attrs.push((spell.charges || spell.swap ? '充能 ' : '') + cooldownRange(spell, k) + ' 秒')
         if (spell.mana) {
           const mana = spell.manaPerRank ? `${spell.mana} → ${spell.mana + 4 * spell.manaPerRank}` : spell.mana
           attrs.push(mana + (h.energy ? ' 能量' : ' 法力'))
-        }
+        } else if (alternate || spell.swap) attrs.push('无消耗')
         if (k === 2) attrs.push('6 级可学习')
-        const first = `<div><img src="${skillArt(i, k, spells)}" alt=""><section><b>${spell.name}</b><small>${attrs.join('　')}</small><p>${spell.desc}</p></section></div>`
+        const art = skillArt(i, alternate ? k + 'b' : k, spells)
+        const first = `<div><img src="${art}" alt=""><section><b>${spell.name}</b><small>${attrs.join('　')}</small><p>${spell.desc}</p></section></div>`
         const second = spell.recast
         if (!second) return first
         const stage = i === 7 ? '三段' : '二段'
         const cost = second.mana ? second.mana + (h.energy ? ' 能量' : ' 法力') : '无消耗'
         return first + `<div class="spell-recast"><img src="${skillArt(i, k + 'b')}" alt="">
-          <section><b>${second.name}</b><small>${skillKeys[k]} ${stage}　${spell.window ?? 3} 秒内　${cost}</small><p>${second.desc}</p></section></div>`
+          <section><b>${second.name}</b><small>${skillKeys[k]} ${stage}　${spell.window ?? spell.duration ?? 3} 秒内　${cost}</small><p>${second.desc}</p></section></div>`
       })
-      .join('')}</div>`,
+      .join('')
+  }
+  const form = dialog(
+    h.name + ' · ' + h.role,
+    `${h.puppetSkills ? heroForms : ''}<div class="spell-list">${list(false)}</div>`,
     null,
     'broad',
   )
+  const forms = form.querySelectorAll('[data-hero-form]')
+  for (const button of forms) {
+    button.onclick = () => {
+      if (button.getAttribute('aria-pressed') === 'true') return
+      for (const b of forms) b.setAttribute('aria-pressed', b === button)
+      const panel = form.querySelector('.spell-list')
+      panel.innerHTML = list(button.dataset.heroForm === 'puppet')
+      panel.scrollTop = 0
+    }
+  }
 }
 function help() {
   dialog(
@@ -392,10 +408,12 @@ function help() {
  <h3>对线与升级</h3><p>敌方小兵阵亡时，12 米内存活的英雄和补刀者获得经验。单人拿全额，多人平分 130%。打野首次清野后，前 20 分钟获得的小兵经验会减少。普攻或用指向伤害技能打敌方英雄会吸引附近小兵，单纯补刀不会。</p>
  <h3>移动与攻击</h3><p>右键地面移动，左键查看单位。右键敌人或按 A 后左键点敌人，追击并普攻指定目标。按 A 后左键点地面，从射程内选择离点击位置最近的可见敌人。没有目标时向落点移动。X 和 A 一样需要左键确认。按住 Shift 再按右键直接攻击移动。S 停止，H 原地警戒，B 回城。P 打开商店，在泉水或阵亡时可以买卖装备。按住 Tab 查看战绩。</p>
  <h3>草丛与视野</h3><p>敌方小兵盯上你时，血条上方会亮起橙色标记。走进敌方看不到的草丛可以甩掉追兵。绿色草叶表示身处草中。敌人跟进、在草里放灯或有防御塔视野时，仍能看到你。在草里主动普攻会短暂暴露出手位置。</p>
+ <h3>查看技能与属性</h3><p>悬停被动、Q/W/E/R 或 D/F 图标查看技能效果，按住 Shift 查看加成公式和各级数值，松开恢复简版。点击头像左下方的英雄信息按钮或按 C 查看属性。旁边的符文按钮可查看配置状态。</p>
  <h3>技能与加点</h3><p>点击技能上方的加号，或按 Ctrl 加 Q、W、E、R 升级。6 级可学大招。按 Alt 加技能键可将友方指向技能直接施放给自己，例如沧律的 Alt + W。D、F 使用选将时配置的召唤师技能，4 使用饰品。在设置的「施法」页可逐键选择智能施法或普通施法。智能施法默认按键即放，普通施法用左键确认。按住 Shift 和技能键预览范围，松开技能键施放，右键或 Esc 取消。</p>
- <h3>饰品</h3><p>在泉水或阵亡时，点商店里的饰品图标免费更换，保留冷却进度。默认观星灯可供沧律借渡，破隐铃随身扫描并拆掉敌方灯，9 级可换远照镜探查远处草丛。</p>
+ <h3>商店与装备</h3><p>按 P 打开商店，点物品查看合成树。已有部件自动抵价。双击购买装备，金币不足时自动购买预算内还缺的小件。右键只买指定物品，右键背包物品出售。六格主动装备和消耗品对应 1、2、3、5、6、7。触屏可点按或拖动装备图标瞄准。</p>
+ <h3>饰品</h3><p>按 4 使用饰品。在泉水或阵亡时，点商店左侧的饰品图标免费更换，保留充能进度。观星灯可供沧律借渡。破隐铃会让敌方隐形灯显形并暂时失效，普攻可拆灯。9 级可换远照镜探查远处草丛。</p>
  <h3>假人练习</h3><p>在人机房将敌方电脑难度设为「假人」。指向空地按 T，或点「放置假人」再点地面。多个假人会依次移动。只有自己和假人时，可点「升至9级」并给技能加点。之后点「刷新冷却」可恢复生命、法力或能量，并重置技能与饰品冷却。</p>
- <h3>鼠标与镜头</h3><p>电脑开局自动锁定鼠标。连按两次 Esc 解锁，按 F8 重新锁定。点齿轮调整鼠标与方向键速度。按 Y 切换自由镜头和锁定镜头，按住空格跟随自己。自由镜头贴边推屏。方向键和中键拖动可在设置中开启。滚轮缩放，左键拖动小地图查看，右键前往。G 后左键发信号。</p>
+ <h3>鼠标与镜头</h3><p>电脑开局自动锁定鼠标。按 Esc 打开或关闭设置，瞄准时优先取消瞄准。按 F8 退出全屏并解锁鼠标，再按一次重新进入。点齿轮调整鼠标与方向键速度。按 Y 切换自由镜头和锁定镜头，按住空格跟随自己。自由镜头贴边推屏。方向键和中键拖动可在设置中开启。滚轮缩放，左键拖动小地图查看，右键前往。G 后左键发信号。</p>
  <h3>触屏</h3><p>横屏游玩。左侧摇杆移动，右侧按住普攻。轻点技能自动瞄准，拖动再松手施放，拖至叉号取消。触屏默认自动加点，可在设置中关闭。</p>
  ${import.meta.offline ? '' : '<h3>局域网</h3><p>房主创建房间后可邀请同一网络的玩家扫码加入。点击空位换队。空位不参战，对局中掉线由电脑暂时接管。</p>'}</div>`,
     null,

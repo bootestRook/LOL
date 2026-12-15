@@ -1,17 +1,21 @@
 import { Color } from 'three'
 import { structure } from '../shared/aim.js'
 import { createInk } from './effects/ink.js'
-import { castDuration, drawCast, drawStorm } from './effects/casts.js'
+import { castDuration, drawCast } from './effects/casts.js'
 import { spellStatus } from './effects/summons.js'
-import { drawLamps, drawImpact, burstLinks } from './effects/lanterns.js'
+import { drawLamps, drawBlast, drawLampHit } from './effects/lanterns.js'
+import { drawBurn, drawShot, drawShotHit, drawStorm } from './effects/artisan.js'
 import { drawTideHit, tideStatus } from './effects/tides.js'
-import { drawStarStrike, starGround, starStatus } from './effects/stars.js'
+import { drawStarBolt, drawStarStrike, starGround, starSlow, starStatus } from './effects/stars.js'
+import { drawWeave, drawKiteShard, kiteGround, kiteThread } from './effects/kites.js'
+import { drawKnot, drawMask } from './effects/silk.js'
+import { drawPuppetLink } from './effects/puppet-link.js'
 import { drawFar, drawSweep, drawSweepHit } from './wards.js'
 
 const { sin, cos, PI, min, max } = Math
 const tau = 2 * PI
 const teamColors = [0x49c4f1, 0xff5446, 0xb48ceb].map((c) => new Color(c))
-const magic = [0x26d6bb, 0xff733f, 0x628ff4, 0xe7a253, 0x59d78c, 0xff821e, 0x33cef5, 0xc099ff].map((c) => new Color(c))
+const magic = [0x26d6bb, 0xff733f, 0x628ff4, 0xe7a253, 0x59d78c, 0xff821e, 0x33cef5, 0xc099ff, 0x66f2cc, 0xff4944].map((c) => new Color(c))
 const white = new Color(0xfffaed),
   gold = new Color(0xffdc89),
   ember = new Color(0xf56b21),
@@ -21,10 +25,12 @@ const pink = new Color(0xffabc5),
   violet = new Color(0x6955bd),
   shade = new Color(0x141d2c)
 const lifetime = {
+  mask: 0.52, breakPuppet: 0.63, knot: 0.3,
   attack: 0.3, damage: 0.26, heal: 0.65, death: 1.12, recall: 0.72, spawn: 0.9,
-  burn: 2.5, burst: 0.61, sun: 0.69, sweep: 0.72,
+  burn: 2.5, burst: 0.92, sun: 0.92, lampHit: 0.3, sweep: 0.72, weave: 0.44, kiteShard: 0.31,
 }
 const trailFade = 0.08
+const isStarBolt = e => e.kind === 'damage' && e.type === 7 && e.skill === 3
 const isTideStrike = e => e.kind === 'attack' && e.type === 6 && e.flight === 0
 const isTideLanding = e => e.kind === 'tideHit' && e.skill === 0 && e.second
 const tideDash = e => e.type === 6 && e.kind === 'cast' &&
@@ -167,6 +173,7 @@ export function createEffects(scene) {
       return
     }
     const fade = flight ? max(0, (age - flight) / trailFade) : 0
+    if (e.kind === 'shot') return drawShot(brush, f, fade)
     const a = flight ? min(1, age / flight) : min(1, p * 1.86)
     const b = max(0, a - 0.63) + (flight ? fade * 0.63 : max(0, p - 0.54) * 1.35)
     const arc = hero ? 0.29 : 0.14
@@ -181,10 +188,9 @@ export function createEffects(scene) {
     light.line('plume', px, py, ph, bx, by, bh, 0.11 * size, white, alpha, 0.01)
     light.sprite('glow', px, py, ph, size * 1.5, color, alpha)
     ink.sprite('glow', px, py, ph, size * 0.58, white, alpha)
-    if (e.kind === 'shot') {
-      ink.stamp('shard', px, py, ph, 1.05, 0.41, angle, gold, alpha)
-      light.line('spark', px, py, ph, bx, by, bh, 0.34, color, alpha)
-      flash(px, py, ph, 0.98, gold, alpha, angle)
+    if (hero && type === 9) {
+      ink.stamp('quill', px, py, ph, .88, .46, angle, white, alpha)
+      light.line('silk', px, py, ph, bx, by, bh, .052, gold, alpha)
     } else if (hero) {
       const stamp = type === 1 ? 'wing' : type === 2 ? 'shard' : 'petal'
       const tint = type === 1 ? gold : type === 2 ? ice : pink
@@ -264,8 +270,20 @@ export function createEffects(scene) {
   }
 
   function event(e, units, time) {
+    // The blast, fire and rain already show each hit at its correct time.
+    if (e.kind === 'damage' && e.type === 5 && e.skill != null && e.skill !== 0 && !e.absorbed) return
     let life = e.kind === 'cast' ? castDuration(e) : e.flight ? e.flight + trailFade : lifetime[e.kind]
+    if (e.kind === 'kite') life = e.skill === -1 ? lifetime.attack : castDuration(e)
     if (isTideStrike(e)) life = 0.18
+    if (isStarBolt(e)) {
+      // Starting on the rim can produce two hits in one tick. Share one bolt.
+      const bolt = active.find(f => f.start === time && isStarBolt(f.e) && f.e.src === e.src && f.e.target === e.target)
+      if (bolt) {
+        if (e.absorbed) bolt.e = e
+        return
+      }
+      life = .38
+    }
     // A strike or landing and its damage are emitted back to back. Keep
     // shield feedback without drawing a second generic impact.
     if (e.kind === 'damage' && e.type === 6 && !e.absorbed) {
@@ -296,8 +314,7 @@ export function createEffects(scene) {
     if (!life || (e.kind === 'heal' && e.value < 6)) return
     const f = pool.pop() || {}
     f.e = e
-    f.start = e.flight || e.type === 5 || e.type === 6 || e.type === 7 ? time : undefined
-    if (e.kind === 'burst') f.links = burstLinks(e, units)
+    f.start = e.flight || e.kind === 'lampHit' || e.type >= 5 ? time : undefined
     if (e.kind === 'attack' || e.kind === 'shot' || e.kind === 'damage' || e.kind === 'heal') {
       const target = units.find((u) => u.id === e.target)
       f.to = anchor(target)
@@ -335,7 +352,21 @@ export function createEffects(scene) {
       a = 1 - p
     switch (e.kind) {
       case 'cast':
+      case 'kite':
         drawCast(brush, e, age, p)
+        break
+      case 'weave':
+        drawWeave(brush, e, p)
+        break
+      case 'kiteShard':
+        drawKiteShard(brush, e, p)
+        break
+      case 'mask':
+      case 'breakPuppet':
+        drawMask(brush, e, p)
+        break
+      case 'knot':
+        drawKnot(brush, e, p)
         break
       case 'tideHit':
         drawTideHit(brush, e, age, p)
@@ -348,15 +379,24 @@ export function createEffects(scene) {
         attack(f, p)
         break
       case 'burn':
+        drawBurn(brush, e, age, p)
+        break
+      case 'lampHit':
+        drawLampHit(brush, e, p)
+        break
       case 'burst':
       case 'sun':
-        drawImpact(brush, e, age, p, f.links)
+        drawBlast(brush, e, age)
         break
       case 'rain':
-        drawStorm(brush, e, life - age)
-        if (age < 0.93) drawImpact(brush, e, age, p)
+        drawStorm(brush, e, age, life - age)
         break
       case 'damage': {
+        if (e.type === 5 && e.skill === 0 && !e.absorbed) return drawShotHit(brush, e, f.to, p)
+        if (isStarBolt(e)) {
+          drawStarBolt(brush, e, f.to, p, reducedMotion.matches)
+          if (!e.absorbed) break
+        }
         const c = e.absorbed ? ice : f.critical ? gold : faction[team]
         const scale = f.major ? (f.critical ? 1.52 : 0.99) : 0.63
         const lift = f.major ? 0.48 : 0.21
@@ -388,6 +428,7 @@ export function createEffects(scene) {
 
   function update(t, dt, units, time, lampAim, snapshotUnits) {
     brush.units = units
+    brush.reduced = reducedMotion.matches
     const focus = scene.userData.focus
     const nearby = (x, y) => !focus || (x - focus.x) ** 2 + (y - focus.y) ** 2 < 42 ** 2
     let write = 0
@@ -403,7 +444,6 @@ export function createEffects(scene) {
         active[write++] = f
       } else {
         f.e = null
-        f.links = null
         pool.push(f)
       }
     }
@@ -412,14 +452,18 @@ export function createEffects(scene) {
     // vision at each marker before sending its coordinates.
     for (const u of snapshotUnits) {
       if (u.type === 7 && (u.anchor || u.field)) starGround(brush, u, t)
+      if (u.type === 8) kiteGround(brush, u, reducedMotion.matches ? 0 : t)
       if (u.far && nearby(u.far.x, u.far.y)) drawFar(brush, u.far)
     }
-    drawLamps(brush, t, lampAim)
+    drawLamps(brush, time, lampAim)
     for (const u of units) {
-      if (!u.hp || u.hidden || !nearby(u.x, u.y)) continue
+      if (!u.hp || u.hidden || u.untargetable || !nearby(u.x, u.y)) continue
       if (u.kind === 'hero' || u.stun > 0) status(u, t)
       if (u.sweep) drawSweep(brush, u, reducedMotion.matches ? 0 : t)
       if (u.type === 7) starStatus(brush, u, t)
+      if (u.type === 8 && u.kite) kiteThread(brush, u, reducedMotion.matches ? 0 : t)
+      if (u.kind === 'hero' && u.owner != null) drawPuppetLink(brush, u, reducedMotion.matches ? 0 : t, snapshotUnits)
+      if (u.ringSlow) starSlow(brush, u, reducedMotion.matches ? 0 : t)
       if (u.tideMark != null || u.tideSlow || u.buffs?.omnivamp) tideStatus(brush, u, t)
     }
     flush()

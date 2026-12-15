@@ -1,4 +1,5 @@
-// node tools/lan-test.js — real-time 5v5 WebSocket test. No browser or existing server needed.
+import './testing/guard.js'
+// npm test -- tools/lan-test.js — real-time 5v5 WebSocket test. No browser or existing server needed.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -140,12 +141,12 @@ async function play() {
     assert.equal(heroes.filter((u) => u.hidden && u.x === -1 && u.y === -1).length, 5)
     p.skill = routes[p.id] ? 1 : 0
     const sign = p.id < 5 ? 1 : -1
-    input(p, { buy: 0, learn: p.skill, cast: { skill: p.skill, x: 5 * sign, y: -5 * sign } })
+    input(p, { buy: 1001, learn: p.skill, cast: { skill: p.skill, x: 5 * sign, y: -5 * sign } })
   }
   await until('购买、学习和施法', () => peers.every((p) => p.stats.casts > 0))
   for (const p of peers) {
     const me = hero(p)
-    assert.deepEqual(me.items, [0])
+    assert.deepEqual(me.items, [1001])
     assert.equal(me.ranks[p.skill], 1)
     assert.equal(me.points, 0)
     assert.ok(me.cd[p.skill] > 0)
@@ -209,7 +210,7 @@ async function play() {
   assert.equal(resumed.room.host, 1)
   assert.equal(hero(resumed).bot, false)
   assert.equal(hero(resumed).ranks[1], 1)
-  assert.ok(hero(resumed).items.includes(0))
+  assert.ok(hero(resumed).items.includes(1001))
   console.log('通过 · 十人满员、同队唯一选将、锁定后到期开战、购买、技能加点、施法、队内标记、草丛与视野、指定攻击、房主移交、断线重连')
 }
 

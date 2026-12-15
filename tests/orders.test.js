@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createOrders } from '../client/orders.js'
@@ -290,11 +291,13 @@ test('a touch tap before the first tick prioritizes a hero over a nearer minion 
   const orders = createOrders((cmd) => sim.input(hero.id, cmd), () => hero, () => sim.snapshot(0).units)
   orders.update(null, 'hero', true)
   orders.update(null, null, true)
-  for (let i = 0; i < 36; i++) {
+  const hits = []
+  for (let i = 0; i < 44; i++) {
     sim.tick()
+    hits.push(...sim.events.filter(e => e.kind === 'damage' && e.src === hero.id))
     orders.update(null, null, true)
   }
-  assert.equal(enemy.maxHp - enemy.hp, hero.atk)
+  assert.deepEqual(hits.map(e => [e.target, e.value]), [[enemy.id, Math.round(hero.atk * 100 / (100 + enemy.armor))]])
   assert.equal(minion.hp, minion.maxHp)
 })
 
@@ -302,7 +305,7 @@ test('a target exactly at displayed range is attacked even when the snapshot rou
   for (const groundClick of [true, false]) {
     const sim = new Simulation(Array.from({ length: 10 }, (_, id) => ({ hero: id % 5, bot: false })))
     const hero = Object.assign(sim.heroes[1], { x: 60, y: 60 })
-    const enemy = Object.assign(sim.heroes[5], { x: 68.004, y: 60 })
+    const enemy = Object.assign(sim.heroes[5], { x: 66.004, y: 60 })
     const { units } = sim.snapshot(0)
     const view = units.find((u) => u.id === enemy.id)
     assert.equal(view.x - hero.x, hero.range + enemy.r)
@@ -314,11 +317,12 @@ test('a target exactly at displayed range is attacked even when the snapshot rou
     assert.equal(enemy.hp, enemy.maxHp)
     for (let i = 1; i < 12; i++) sim.tick()
     assert.ok(enemy.hp < enemy.maxHp)
-    enemy.x = 68.03
+    enemy.x = 66.03
     hero.attackCd = 0
-    const after = enemy.hp
-    for (let i = 0; i < 12; i++) sim.tick()
-    assert.equal(enemy.hp, after)
+    for (let i = 0; i < 12; i++) {
+      sim.tick()
+      assert.ok(!sim.events.some(e => e.src === hero.id && e.kind === 'damage'))
+    }
   }
 })
 

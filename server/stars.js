@@ -1,5 +1,7 @@
-import { heroes, cooldown, starLimit } from '../shared/data.js'
+import { heroes, cooldown, starLimit, starCutInterval } from '../shared/data.js'
+import { effectValue, stars } from '../shared/skill-values.js'
 import { contact, distSq, inside, mobile } from '../shared/aim.js'
+import { blockSpell, justBlocked } from './items/defense.js'
 
 const hero = heroes[7]
 const [step, reach, flurry, ring] = hero.skills
@@ -7,7 +9,7 @@ const remaining = (n, dt) => n > dt + 1e-7 ? n - dt : 0
 const enemy = (h, u) => u.hp > 0 && u.team !== h.team && !u.untargetable && mobile(u)
 
 export function starPower(h) {
-  return h.stars === starLimit ? 11 + h.level : 0
+  return h.stars === starLimit ? effectValue(h, stars.p.attack) : 0
 }
 
 export function gainStar(h) {
@@ -20,9 +22,9 @@ export function gainStar(h) {
 
 // Only a confirmed hero-skill hit grants a star. An empowered attack
 // already goes through the normal on-hit passive and is counted there.
-function strike(sim, h, target, damage) {
-  sim.damage(h, target, damage)
-  gainStar(h)
+function strike(sim, h, target, damage, slot, maskDamage = h.maskDamage, ranks = h.ranks) {
+  sim.damage(h, target, damage, false, 0, { kind: 'spell', type: 'physical', slot, area: true, maskDamage })
+  if (h.ranks === ranks && !justBlocked(sim, h, target)) gainStar(h)
 }
 
 function spendStars(h) {
@@ -54,11 +56,11 @@ function dash(sim, h, origin, end, rank) {
   else h.anchor = origin
   h.recast[0] = step.window
   h.cd[0] = 0
-  const amount = 55 + 20 * (rank - 1) + 0.65 * (h.atk - h.baseAtk)
+  const amount = effectValue(h, stars.Q.damage, rank)
   for (const u of sim.units) {
     if (!enemy(h, u) || contact(u, origin, end, step.radius) === Infinity) continue
-    strike(sim, h, u, amount)
-    sim.stun(u, 0.5)
+    strike(sim, h, u, amount, 0)
+    sim.stun(u, 0.5, h)
   }
 }
 
@@ -66,7 +68,7 @@ function dash(sim, h, origin, end, rank) {
 export function consumeStarAttack(h, target) {
   h.empower = 0
   h.range = hero.range
-  return mobile(target) ? 20 + 15 * (h.ranks[1] - 1) + 0.3 * (h.atk - h.baseAtk) : 0
+  return mobile(target) ? effectValue(h, stars.E.damage, h.ranks[1]) : 0
 }
 
 function vanish(sim, h, duration) {
@@ -84,22 +86,27 @@ function touchRim(sim, h) {
     if (!enemy(h, u) || f.hit.has(u.id)) continue
     if (Math.abs(Math.sqrt(distSq(u, f)) - ring.radius) > u.r + 0.18) continue
     f.hit.add(u.id)
-    if (u.kind === 'hero') u.buffs.fracture = 3
-    strike(sim, h, u, f.damage)
-    sim.slow(u, 0.9, 1)
+    if (u.kind === 'hero') {
+      if (justBlocked(sim, h, u) || blockSpell(sim, h, u)) continue
+      u.buffs.fracture = 3
+    }
+    strike(sim, h, u, f.damage, 3)
+    const duration = sim.slow(u, 0.9, 1, h)
+    if (duration) u._ringSlowUntil = sim.time + duration
   }
 }
 
 function drawRing(sim, h, origin, rank) {
   vanish(sim, h, ring.recovery)
-  const bonus = h.atk - h.baseAtk
+  // A hit can complete the passive. All targets use the pre-hit attack.
+  const damage = effectValue(h, stars.W.damage, rank)
   h.field = {
     ...origin, time: 3, hit: new Set(),
-    damage: 70 + 20 * (rank - 1) + 0.45 * bonus,
-    guard: Math.round(95 + 20 * (rank - 1) + 0.045 * (h.maxHp - h.baseHp)),
+    damage: effectValue(h, stars.W.rim, rank),
+    guard: Math.round(effectValue(h, stars.W.guard, rank)),
   }
   for (const u of sim.units) {
-    if (enemy(h, u) && inside(u, origin, ring.radius)) strike(sim, h, u, 45 + 15 * (rank - 1) + 0.35 * bonus)
+    if (enemy(h, u) && inside(u, origin, ring.radius)) strike(sim, h, u, damage, 3)
   }
   touchRim(sim, h)
 }
@@ -112,34 +119,47 @@ export function blockStarHit(h, strike) {
   return blocked
 }
 
-function fiveCuts(sim, h, origin, end, rank) {
-  const amount = 40 + 25 * (rank - 1) + 0.38 * (h.atk - h.baseAtk)
+// The sides flare from the original melee width to the ends of the outer arc.
+const corner = Math.sqrt(flurry.range ** 2 - flurry.radius ** 2)
+const spread = flurry.radius - flurry.nearRadius
+function inFan(along, across, r) {
+  if (along < -r || along ** 2 + across ** 2 > (flurry.range + r) ** 2) return false
+  if (across * corner <= flurry.radius * along) return true
+  // Outside the arc's angle, check the closest point on the near edge or side.
+  const side = across - flurry.nearRadius
+  if (side <= 0 || (along >= 0 && side * corner <= along * spread)) return true
+  const t = Math.max(0, Math.min(1, (along * corner + side * spread) / (corner ** 2 + spread ** 2)))
+  return (along - t * corner) ** 2 + (side - t * spread) ** 2 <= r ** 2
+}
+
+function fiveCuts(sim, h, origin, rank) {
+  const amount = effectValue(h, stars.R.damage, rank)
   spendStars(h)
   vanish(sim, h, flurry.recovery)
   const dx = Math.cos(h.angle), dy = Math.sin(h.angle)
-  const length = Math.sqrt(distSq(origin, end))
   // Fix the direction, but sample the victims anew on every cut. Creeps
   // never reduce the damage dealt to a lone champion.
-  const life = h._life
+  // A disguise can expire between cuts. Finish at the original strength,
+  // but never award stars to the next skill set on the same puppet.
+  const { _life: life, maskDamage, ranks } = h
   function cut() {
     if (h._life !== life) return
     const targets = sim.units.filter(u => {
       if (!enemy(h, u)) return false
       const x = u.x - origin.x, y = u.y - origin.y
-      const along = x * dx + y * dy
-      return along >= -u.r && along <= length + u.r && Math.abs(x * dy - y * dx) <= flurry.radius + u.r
+      return inFan(x * dx + y * dy, Math.abs(x * dy - y * dx), u.r)
     })
     const count = targets.filter(u => u.kind === 'hero').length
     const scale = count < 2 ? 1 : count === 2 ? 0.85 : 0.7
-    for (const u of targets) strike(sim, h, u, amount * scale)
+    for (const u of targets) strike(sim, h, u, amount * scale, 2, maskDamage, ranks)
   }
   cut()
-  for (let i = 1; i < 5; i++) sim.after(i * 0.2, cut)
+  for (let i = 1; i < 5; i++) sim.after(i * starCutInterval, cut)
 }
 
 export function castStars(sim, h, index, origin, end, rank) {
   if (index === 0) return dash(sim, h, origin, end, rank)
-  if (index === 2) return fiveCuts(sim, h, origin, end, rank)
+  if (index === 2) return fiveCuts(sim, h, origin, rank)
   if (index === 3) return drawRing(sim, h, origin, rank)
   h.attackCd = 0
   h.empower = 3

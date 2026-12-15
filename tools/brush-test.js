@@ -1,9 +1,9 @@
 // Run after npm run build. The fixed river encounter exists only in this process.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
-import { chromium } from 'playwright'
 import { createCamera } from '../client/camera.js'
 import { brushAt, map } from '../shared/map.js'
 import { createGameServer } from '../server/index.js'
@@ -37,10 +37,7 @@ Simulation.prototype.snapshot = function (team) {
 const output = 'work/brush-qa'
 await mkdir(output, { recursive: true })
 const server = createGameServer()
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 try {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')

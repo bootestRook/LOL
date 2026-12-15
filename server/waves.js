@@ -12,12 +12,14 @@ export function waveAt(wave) {
   return at
 }
 
-// Health is fixed per generation, so troops never gain HP mid-fight.
+// Use this map's first wave as the origin. Even a delayed spawn keeps the
+// same combat stats and bounty as its wave, through the last upgrade at 90m.
 export function waveStats(wave) {
   const at = waveAt(wave)
-  const n = Math.floor((at - firstWaveAt) / 90)
+  const n = Math.min(60, Math.floor((at - firstWaveAt) / 90))
   const early = Math.min(n, 4)
-  const late = Math.max(0, n - 4)
+  const late = n - early
+  const siegeGold = 50 + n
   const speedUps = Math.min(4, Math.max(0, Math.floor(at / 300) - 1))
   return {
     at,
@@ -25,18 +27,33 @@ export function waveStats(wave) {
     sideBonus: wave > 1 && at < midGame ? Math.max(0, 111 - 4.5 * (wave - 2)) : 0,
     hasCannon: at < 900 ? wave % 3 === 0 : at < 1500 ? wave % 2 === 0 : true,
     melee: {
-      hp: Math.min(1300, 477 + 22 * n + 0.15 * n * (n + 1) + 10.25 * late),
-      atk: Math.min(80.2, 12 + 3.41 * late),
+      hp: Math.min(1550, 465 + 35 * n),
+      atk: Math.min(80, 11 + 3 * late),
+      armor: Math.min(20, Math.max(0, n - 7)),
+      mr: 0,
+      gold: 20,
     },
     ranged: {
-      hp: Math.min(485, 296 + 6 * early + 8.25 * late),
-      atk: Math.min(120.5, 24.5 + 1.5 * early + 4.5 * late),
+      hp: Math.min(600, 285 + 9 * n),
+      atk: Math.min(125, 21 + 1.5 * early + 4 * late),
+      armor: 0,
+      mr: 0,
+      gold: 14,
     },
     cannon: {
-      hp: Math.min(10850, 912 + 62 * early + 87 * late),
-      atk: 41.5 + 1.5 * n,
+      hp: 840 + 84 * n,
+      atk: 39 + 1.5 * early + 4 * late,
+      armor: Math.min(12, late),
+      mr: Math.min(6, late * 0.5),
+      gold: siegeGold,
     },
-    super: { hp: Math.min(11500, 1600 + 100 * n), atk: Math.min(1225, 230 + 5 * n) },
+    super: {
+      hp: 1600 + 100 * n,
+      atk: 180 + 5 * n,
+      armor: 90,
+      mr: -25,
+      gold: siegeGold,
+    },
   }
 }
 

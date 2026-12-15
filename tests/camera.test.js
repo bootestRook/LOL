@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCamera, panInput, wheelZoom } from '../client/camera.js'

@@ -1,4 +1,5 @@
-import { toast } from './ui.js'
+import { inputLocks, toast } from './ui.js'
+import { asset } from './assets.js'
 
 // Pointer Lock freezes clientX/Y. Start at the last real pointer position, including
 // the click that launched the game, then integrate only the relative movement.
@@ -15,20 +16,25 @@ export function createMatchPointer(root, field, settings, reset) {
   const listeners = new AbortController()
   const on = (node, type, fn, capture = false) =>
     node.addEventListener(type, fn, { signal: listeners.signal, capture })
+  const locks = inputLocks(root)
   const locked = () => document.pointerLockElement === root
   const cursor = document.createElement('div')
   cursor.id = 'matchPointer'
   cursor.hidden = true
   cursor.setAttribute('aria-hidden', 'true')
   document.body.append(cursor)
+  // Load even the brief press graphic before the first attack command.
+  if (matchMedia('(pointer: fine)').matches) {
+    for (const name of ['order', 'hostile', 'attack-aim', 'engage', 'attack-press'])
+      new Image().src = asset(`/art/${name}.svg`)
+  }
   let enteredFullscreen = false, pending = false, waiting = true
-  let hover, pressed, slider, anchor, lastEscape = -Infinity
+  let hover, pressed, slider, anchor
   let width = innerWidth, height = innerHeight, movedEarly = false, pendingMove
 
   function draw() {
     if (cursor.hidden) return
-    const style = hover?.style.cursor === 'crosshair' ? 'aim' :
-      hover === field && field.classList.contains('hostile') ? 'hostile' : ''
+    const style = hover?.style.cursor === 'crosshair' ? 'aim' : hover === field ? field.className : ''
     if (cursor.className !== style) cursor.className = style
   }
 
@@ -131,9 +137,8 @@ export function createMatchPointer(root, field, settings, reset) {
     }
   })
 
-  function release() {
-    lastEscape = -Infinity
-    if (locked()) document.exitPointerLock()
+  function release(exitFullscreen = enteredFullscreen) {
+    if (locked()) locks?.exitPointerLock()
     if (anchor) {
       x = anchor.x
       y = anchor.y
@@ -145,8 +150,8 @@ export function createMatchPointer(root, field, settings, reset) {
     pendingMove = null
     if (!cursor.hidden && !listeners.signal.aborted) reset()
     cursor.hidden = true
-    navigator.keyboard?.unlock?.()
-    if (enteredFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    locks?.keyboard?.unlock?.()
+    if (exitFullscreen && document.fullscreenElement) locks?.exitFullscreen().catch(() => {})
     enteredFullscreen = false
   }
   on(document, 'pointerlockchange', () => {
@@ -171,20 +176,20 @@ export function createMatchPointer(root, field, settings, reset) {
   })
 
   async function acquire(manual = false) {
-    if (locked() || pending || listeners.signal.aborted || !root.requestPointerLock) return
+    if (locked() || pending || listeners.signal.aborted || !locks?.requestPointerLock) return
     waiting = false
     pending = true
     try {
       // Fullscreen consumes the activation required by both requests. Ask for
       // the pointer first. Only fullscreen allows the game to receive Escape.
-      const pointer = root.requestPointerLock()
-      enteredFullscreen = !!(navigator.keyboard?.lock && document.fullscreenEnabled && !document.fullscreenElement)
-      const screen = enteredFullscreen && document.documentElement.requestFullscreen()
+      const pointer = locks.requestPointerLock()
+      enteredFullscreen = !!(locks.keyboard?.lock && document.fullscreenEnabled && !document.fullscreenElement)
+      const screen = enteredFullscreen && locks.requestFullscreen()
       await Promise.allSettled([pointer, screen])
       if (listeners.signal.aborted || !locked()) return release()
       if (manual) toast('鼠标已锁定', 850)
       // Keep Ctrl + skill upgrades in the game while the match owns fullscreen.
-      if (document.fullscreenElement) await navigator.keyboard?.lock?.(['Escape', 'KeyQ', 'KeyW', 'KeyE', 'KeyR'])
+      if (document.fullscreenElement) await locks.keyboard?.lock?.(['Escape', 'KeyQ', 'KeyW', 'KeyE', 'KeyR'])
     } catch {
       // When the browser retains Escape, its normal unlock gesture still works.
       if (!locked()) release()
@@ -192,7 +197,7 @@ export function createMatchPointer(root, field, settings, reset) {
       pending = false
     }
   }
-  if (matchMedia('(pointer: fine)').matches && root.requestPointerLock) {
+  if (matchMedia('(pointer: fine)').matches && locks?.requestPointerLock) {
     // A lobby guest or a slow load may no longer have a fresh user gesture.
     queueMicrotask(() => {
       if (navigator.userActivation.isActive) acquire()
@@ -200,30 +205,20 @@ export function createMatchPointer(root, field, settings, reset) {
     on(root, 'pointerdown', (e) => {
       if (waiting && e.isTrusted && e.pointerType === 'mouse') acquire()
     })
-    on(window, 'keydown', (e) => {
-      if (e.code !== 'F8' || e.repeat || locked()) return
-      e.preventDefault()
-      acquire(true)
-    })
   }
+  on(window, 'keydown', (e) => {
+    if (e.code !== 'F8' || !locks) return
+    e.preventDefault()
+    if (e.repeat) return
+    // F8 also exits fullscreen entered from the lobby before the match.
+    if (locked() || document.fullscreenElement) {
+      waiting = false
+      release(true)
+    } else acquire(true)
+  })
   return {
     draw,
     flush,
-    escape(e) {
-      if (!locked()) return false
-      e.preventDefault()
-      if (e.repeat) return true
-      const now = performance.now()
-      if (now - lastEscape <= 850) {
-        release()
-        toast('鼠标已解锁　按 F8 重新锁定')
-      } else {
-        lastEscape = now
-        reset()
-        toast('再按一次 Esc 解锁鼠标', 850)
-      }
-      return true
-    },
     dispose() {
       listeners.abort()
       release()

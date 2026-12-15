@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
@@ -17,17 +18,24 @@ const advanceTo = (sim, at) => {
 }
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
-test('heroes start 50% faster while movement gear keeps its original scale', () => {
+test('heroes start 50% faster and movement items use flat or percentage bonuses', () => {
   const sim = match()
-  const speeds = [4.14, 3.9, 3.96, 4.08, 4.02]
+  const speeds = [4.14, 3.9, 3.96, 4.02, 3.96]
   for (const h of sim.heroes) assert.equal(h.speed, speeds[h.type])
-  for (const [id, item, bonus] of [[1, 0, 0.2], [2, 8, 0.16]]) {
+  for (const [id, item, bonus] of [[1, 1001, 25 / 125], [2, 3009, 55 / 125]]) {
     const h = sim.heroes[id]
+    h.gold = 1000
     const base = h.speed
     sim.input(id, { buy: item })
     sim.tick()
     assert.equal(h.speed, base + bonus)
   }
+  const fighter = sim.heroes[0]
+  fighter.gold = 2900
+  sim.input(fighter.id, { buy: 3742 })
+  sim.tick()
+  assert.equal(fighter.speed, speeds[0] * 1.04)
+  assert.equal(fighter.gearStats.slowResist, 0.15)
 })
 
 test('waves start at 00:15 and release one soldier per lane every 0.792s on the 20Hz clock', () => {
@@ -50,7 +58,8 @@ test('waves start at 00:15 and release one soldier per lane every 0.792s on the 
         for (const lane of [0, 1, 2]) assert.deepEqual(types(spawned, team, lane), expected.slice(0, i + 1))
       }
     }
-    const hp = at === 105 ? { melee: 499.3, ranged: 302 } : { melee: 477, ranged: 296, cannon: 912 }
+    const first = { melee: 465, ranged: 285, cannon: 840 }
+    const hp = at === 105 ? { melee: 500, ranged: 294 } : first
     for (const m of wave()) {
       assert.equal(m.hp, hp[m.type])
       assert.equal(m.maxHp, m.hp)
@@ -58,7 +67,7 @@ test('waves start at 00:15 and release one soldier per lane every 0.792s on the 
       assert.ok(!blocked(m.x, m.y, m.r))
     }
     for (const m of minions(sim)) {
-      if (before.has(m)) assert.equal(m.maxHp, { melee: 477, ranged: 296, cannon: 912 }[m.type])
+      if (before.has(m)) assert.equal(m.maxHp, first[m.type])
     }
   }
 })
@@ -146,13 +155,49 @@ test('HP grows every 90 seconds of match time, with separate progression and cap
     const stats = waveStats(wave)
     return ['melee', 'ranged', 'cannon', 'super'].map((k) => stats[k].hp)
   }
-  assert.deepEqual(health(3), [477, 296, 912, 1600])
-  assert.deepEqual(health(13), [568, 320, 1160, 2000])
-  assert.deepEqual(health(16), [601.75, 328.25, 1247, 2100])
+  assert.deepEqual(health(3), [465, 285, 840, 1600])
+  assert.deepEqual(health(13), [605, 321, 1176, 2000])
+  assert.deepEqual(health(16), [640, 330, 1260, 2100])
   assert.deepEqual(health(31), health(30))
   assert.notDeepEqual(health(32), health(31))
-  assert.deepEqual(health(86), [1300, 485, 2900, 4000])
-  assert.deepEqual(health(600), [1300, 485, 10850, 11500])
+  assert.deepEqual(health(86), [1305, 501, 2856, 4000])
+  assert.deepEqual(health(600), [1550, 600, 5880, 7600])
+})
+
+test('damage accelerates after the first four upgrades and siege bounties stop at 90 minutes', () => {
+  const early = waveStats(3)
+  assert.deepEqual(early.melee, { hp: 465, atk: 11, armor: 0, mr: 0, gold: 20 })
+  assert.deepEqual(early.ranged, { hp: 285, atk: 21, armor: 0, mr: 0, gold: 14 })
+  assert.deepEqual(early.cannon, { hp: 840, atk: 39, armor: 0, mr: 0, gold: 50 })
+  assert.deepEqual(early.super, { hp: 1600, atk: 180, armor: 90, mr: -25, gold: 50 })
+  assert.deepEqual([3, 4, 15, 16, 30].map(wave => waveStats(wave).cannon.atk), [39, 40.5, 45, 49, 65])
+  const cap = waveStats(248)
+  assert.equal(cap.cannon.gold, 110)
+  assert.equal(cap.super.gold, 110)
+  assert.equal(cap.melee.armor, 20)
+  for (const type of ['melee', 'ranged', 'cannon', 'super']) {
+    assert.deepEqual(waveStats(600)[type], cap[type])
+  }
+})
+
+test('spawned soldiers keep the wave’s defenses and award their own bounty on last hit', () => {
+  const sim = match()
+  sim.inhibitors.find(t => t.team === 0 && t.lane === 0).hp = 0
+  sim.wave = 29
+  sim.spawnWave()
+  advanceTo(sim, 5)
+  const h = sim.heroes[0]
+  for (const [type, armor, mr, gold] of [
+    ['melee', 2, 0, 20], ['ranged', 0, 0, 14], ['cannon', 5, 2.5, 59], ['super', 90, -25, 59],
+  ]) {
+    const m = minions(sim).find(u => u.type === type && u.team === 1)
+    assert.deepEqual([m.armor, m.mr, m.gold], [armor, mr, gold])
+    const before = h.gold
+    sim.damage(h, m, m.hp, true)
+    assert.equal(h.gold - before, gold)
+    assert.equal(sim.events.find(e => e.kind === 'death' && e.target === m.id).gold, gold)
+  }
+  assert.equal(h.cs, 4)
 })
 
 test('only destroyed inhibitors replace cannons in the attacking team’s breached lanes', () => {

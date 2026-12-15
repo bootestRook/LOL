@@ -1,0 +1,65 @@
+import { launchBrowser } from './testing/browser.js'
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
+import { draftMs } from '../shared/selection.js'
+
+const url = pathToFileURL(process.argv[2] ?? 'release/云阙之战.html').href
+await mkdir('work/silk-qa', { recursive: true })
+const browser = await launchBrowser()
+const errors = []
+try {
+  const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 720 } })
+  await page.addInitScript(() => {
+    if (location.protocol === 'file:') localStorage.settings = JSON.stringify({ locked: true, autoLearn: true, shake: false })
+  })
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', e => errors.push(e.stack))
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  page.on('request', r => { if (r.url() !== url && !/^(blob|data):/.test(r.url())) errors.push(r.url()) })
+  page.on('websocket', ws => errors.push(ws.url()))
+  await page.clock.install()
+  await page.goto(url)
+  assert.equal(await page.evaluate(() => typeof document.body.requestPointerLock), 'undefined')
+  const click = sel => page.locator(sel).click()
+  const key = k => page.keyboard.press(k)
+  await click('[data-action=solo]')
+  await click('[data-room=bot-5]')
+  await page.selectOption('[data-bot="5"][data-field=hero]', '3')
+  await page.selectOption('[data-bot="5"][data-field=difficulty]', { label: '假人' })
+  await click('[data-room=confirm]')
+  await click('[data-hero="9"]')
+  await click('[data-room=lock]')
+  await page.waitForSelector('[data-room=lock]:disabled')
+  await page.clock.fastForward(draftMs + 1)
+  await page.waitForSelector('#heroBrief[aria-label*="绛离"]')
+  await click('#refill')
+  await page.waitForSelector('#maskToggle:enabled')
+  console.log('offline draft and level 9 OK')
+  await page.evaluate(() => Promise.all(Array.from(document.images, img => img.decode())))
+  await page.mouse.move(794, 305)
+  await page.locator('[data-skill="0"]:not(.untrained)').waitFor()
+  await key('KeyQ')
+  await page.waitForSelector('#puppetBars strong:text-is("木偶")')
+  await page.screenshot({ path: 'work/silk-qa/offline-puppet.jpg', quality: 91 })
+  await key('KeyV')
+  await page.waitForSelector('[data-mask="5"]')
+  await key('Digit1')
+  await page.waitForSelector('#puppetBars strong:text-is("玄岳")')
+  await page.waitForSelector('[data-skill="1"]:not(.untrained)')
+  await key('KeyE')
+  await page.waitForSelector('[data-skill="1"].waiting')
+  console.log('offline puppet, mask and copied E OK')
+  await page.screenshot({ path: 'work/silk-qa/offline-mask.jpg', quality: 91 })
+  await key('KeyV')
+  await page.waitForSelector('#puppetBars strong:text-is("木偶")')
+  await key('KeyQ')
+  await page.waitForSelector('#puppetBars', { state: 'hidden' })
+  await page.waitForSelector('[data-skill="0"].waiting')
+  assert.equal(await page.evaluate(() => !!document.pointerLockElement), false)
+  assert.deepEqual(errors, [])
+  console.log('return, cooldown, offline assets and input isolation OK')
+} finally {
+  if (errors.length) console.error(errors.slice(0, 5))
+  await browser.close()
+}

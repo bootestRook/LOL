@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cooldown, defaultSpells, skillFor, summoners, validSpells } from '../shared/data.js'
@@ -107,18 +108,19 @@ test('pointed spells reject hidden or out-of-range units and wrong target types 
 
 test('ignite burns through armor for five hits and exhaust reduces non-true damage', () => {
   const { sim, me, foe, advance } = duel([4, 5])
-  foe.armor = 0.8
+  foe.armor = 400
   const hp = foe.hp
   assert.ok(cast(sim, me, 4))
   assert.equal(sim.heal(foe, foe, 10), 6)
   assert.ok(cast(sim, me, 5))
   assert.equal(foe._slow, .35)
-  assert.equal(sim.damage(foe, me, 100), 65)
+  assert.equal(sim.damage(foe, me, 100), Math.round(65 * 100 / (100 + me.armor)))
   assert.equal(sim.damage(foe, me, 100, true), 100)
   advance(60)
-  assert.equal(sim.damage(foe, me, 100), 100)
+  assert.equal(sim.damage(foe, me, 100), Math.round(100 * 100 / (100 + me.armor)))
   advance(40)
-  assert.equal(hp - foe.hp, 80 - 6)
+  const regen = Math.floor(5 * foe.hpRegen * 0.6)
+  assert.equal(hp - foe.hp, 80 - 6 - regen)
   assert.equal(sim.heal(foe, foe, 10), 10)
 })
 

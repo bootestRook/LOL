@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
@@ -26,7 +27,8 @@ function duel() {
   const step = (frames = 1) => {
     for (let i = 0; i < frames; i++) sim.tick()
   }
-  return { sim, me, foe, send, orders, packets, refresh, step }
+  const hit = Math.round(me.atk * 100 / (100 + foe.armor))
+  return { sim, me, foe, hit, send, orders, packets, refresh, step }
 }
 
 test('short ground steps use full speed, clip at the click and wait there even if a snapshot is late', () => {
@@ -106,7 +108,7 @@ test('an explicit chase follows the client route around a ridge and starts attac
 })
 
 test('a single touch attack at the edge plants before a retreat and releases the stick after the hit', () => {
-  const { me, foe, orders, step } = duel()
+  const { sim, me, foe, hit, orders, step } = duel()
   foe.x = 60 + me.range + foe.r
   const stick = { x: -1, y: 0 }
   orders.update(stick, 'hero', true)
@@ -114,14 +116,20 @@ test('a single touch attack at the edge plants before a retreat and releases the
   step()
   assert.equal(me.x, 60)
   assert.equal(me._swing?.target.id, foe.id)
-  step(20)
-  assert.equal(foe.maxHp - foe.hp, me.atk)
+  step(me._swing.duration * 20)
+  assert.equal(foe.maxHp - foe.hp, hit)
+  // Check events through the next attack opportunity. Passive regeneration
+  // can change the target's HP during that interval.
+  for (let i = 0; i < Math.ceil(me.interval * 20); i++) {
+    step()
+    assert.ok(!sim.events.some(e => e.kind === 'attack' && e.src === me.id))
+  }
   assert.ok(me.x < 60)
 })
 
 test('turning away one tick before contact cancels the swing, turning after it keeps the hit and cooldown', () => {
   for (const landed of [false, true]) {
-    const { me, foe, orders, refresh, step } = duel()
+    const { me, foe, hit, orders, refresh, step } = duel()
     foe.x = 62
     refresh()
     orders.issue(foe, foe, false)
@@ -132,17 +140,17 @@ test('turning away one tick before contact cancels the swing, turning after it k
     orders.issue({ x: 58, y: 60 }, null, false)
     step()
     assert.ok(Math.abs(60 - me.x - me.speed * 0.05) < 1e-7)
-    assert.equal(foe.maxHp - foe.hp, landed ? me.atk : 0)
+    assert.equal(foe.maxHp - foe.hp, landed ? hit : 0)
     assert.equal(me.attackCd > 0, landed)
   }
 })
 
 test('weaving a skill after a basic hit speeds up the remaining interval without a reset or stacked haste', () => {
-  const { me, foe, send, step } = duel()
+  const { me, foe, hit, send, step } = duel()
   foe.x = 62
   send({ attack: true, target: foe.id })
   step(7)
-  assert.equal(foe.maxHp - foe.hp, me.atk)
+  assert.equal(foe.maxHp - foe.hp, hit)
   const progress = (me.attackCd - 0.05) / me.interval
   send({ cast: { skill: 3, x: 0, y: 0, target: me.id } })
   step()

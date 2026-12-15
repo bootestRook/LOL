@@ -1,5 +1,5 @@
 // Run against the local build. This page uses the same character and terrain data as a match.
-import { chromium } from 'playwright'
+import { launchBrowser } from './testing/browser.js'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import assert from 'node:assert/strict'
@@ -12,11 +12,7 @@ await once(server, 'listening')
 const url = 'http://127.0.0.1:' + server.address().port
 const out = 'work/gallery'
 await mkdir(out, { recursive: true })
-const browser = await chromium.launch({
-  headless: true,
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 try {
   const p = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   p.setDefaultTimeout(45000)
@@ -106,6 +102,26 @@ try {
       await back.click()
       await frames(3)
       await shot('return7')
+    }
+    if (i === 8) {
+      const swap = p.locator('.pose-recast')
+      assert.equal(await swap.textContent(), 'R2')
+      assert.equal(await swap.getAttribute('aria-label'), heroes[i].skills[2].recast.name)
+      await swap.click()
+      await frames(3)
+      await shot('swap8')
+    }
+    if (heroes[i].puppetSkills) {
+      await click('[data-hero-form="puppet"]')
+      await p.waitForSelector('.show-busy[hidden]', { state: 'attached' })
+      assert.deepEqual(await p.locator('.pose-spell b').allTextContents(), ['Q', 'W', 'E', 'E2', 'R'])
+      assert.equal(await p.locator('.pose-recast').getAttribute('aria-label'), heroes[i].puppetSkills[1].recast.name)
+      await click('.pose-recast')
+      await frames(3)
+      await shot('puppet' + i)
+      await click('[data-hero-form="body"]')
+      await p.waitForSelector('.show-busy[hidden]', { state: 'attached' })
+      assert.deepEqual(await p.locator('.pose-spell b').allTextContents(), ['Q', 'W', 'E', 'R'])
     }
   }
   assert.equal(models.size, heroes.length)

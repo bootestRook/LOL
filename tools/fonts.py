@@ -14,6 +14,8 @@ from fontTools.ttLib import TTFont
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "public/fonts"
 TITLES = (
+    "绛离"
+    "绫鸢"
     "云阙之战霁锋绯羽望舒玄岳青萝烛霄沧律夜衡天镜峡谷胜利失败落败战败凯旋出战英雄模式选择战绩"
     "结算快速开战创建房间加入对局准备开始战斗再来一局返回大厅设置操作指南局域网组队"
 )

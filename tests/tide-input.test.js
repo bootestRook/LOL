@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
@@ -9,7 +10,8 @@ function match(distance = 6) {
   seats[5] = { hero: 1, bot: false }
   const sim = new Simulation(seats)
   const [hero, foe] = sim.heroes
-  Object.assign(hero, { x: 60, y: 60, level: 6, ranks: [1, 1, 1, 1] })
+  while (hero.level < 6) sim.gainXp(hero, hero.nextXp)
+  Object.assign(hero, { x: 60, y: 60, ranks: [1, 1, 1, 1] })
   Object.assign(foe, { x: 60 + distance, y: 60 })
   const send = data => sim.input(hero.id, data)
   const press = (skill, second = false) => send({ cast: { skill, x: second ? 0 : 1, y: 0, second } })
@@ -39,7 +41,7 @@ test('a queued Q2 waits for contact, hits exactly once and respects the 150 ms b
     assert.equal(hero.x, 60)
     advance(1)
     assert.equal(pending(), undefined)
-    assert.equal(foe.maxHp - foe.hp, 60)
+    assert.equal(foe.maxHp - foe.hp, Math.round(60 * 100 / (100 + foe.armor)))
     const buffered = frames >= 8
     assert.equal(!!hero._dash, buffered)
     advance(10)
@@ -130,10 +132,12 @@ test('a moving hero starts Q at the confirmed angle and resumes the walk on rele
 
 test('a kick queued behind a ward hop fires on landing unless sight was lost in flight', () => {
   for (const loseSight of [false, true]) {
-    const { sim, hero, foe, send, advance, casts } = match(4)
-    const ward = { x: 65.5, y: 60 }
+    // Start outside kick range but leave room for both units at the 5 m ward.
+    const { sim, hero, foe, send, advance, casts } = match(3.8)
+    const origin = { x: foe.x, y: foe.y }
+    const ward = { x: 65, y: 60 }
     send({ ward, cast: { skill: 3, ground: ward, target: -1 - hero.id } })
-    send({ cast: { skill: 2, x: 4, y: 0, target: foe.id } })
+    send({ cast: { skill: 2, x: 3.8, y: 0, target: foe.id } })
     advance(2)
     if (loseSight) {
       const { x, y } = map.brush[11]
@@ -141,10 +145,11 @@ test('a kick queued behind a ward hop fires on landing unless sight was lost in 
     }
     advance(2)
     assert.equal(sim.visible(hero.team, foe), !loseSight)
-    Object.assign(foe, { x: 64, y: 60 })
+    Object.assign(foe, origin)
     advance(11)
-    assert.deepEqual(casts, loseSight ? [[3, false, .05]] : [[3, false, .05], [2, false, .45]])
-    assert.equal(foe.x < 64, !loseSight)
+    assert.deepEqual(casts, loseSight ? [[3, false, .05]] : [[3, false, .05], [2, false, .4]])
+    if (loseSight) assert.equal(foe.x, origin.x)
+    else assert.ok(foe.x < origin.x && foe.airborne)
     assert.ok(hero.shield > 0 && !hero._input.casts.size)
   }
 })

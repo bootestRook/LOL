@@ -45,35 +45,37 @@
 #hud .hud-deck > * {
   position: absolute;
 }
+#hud #castWindup {
+  left: 50%;
+  bottom: calc(100% + 2.3em);
+  transform: translateX(-50%);
+  width: 26em;
+  height: max(6px, 0.8em);
+  background: var(--ink);
+  border: 1px solid var(--edge);
+  box-shadow: 0 0 0 1px var(--ink), var(--dim);
+}
+#hud #castWindup b {
+  position: absolute;
+  inset: auto 0 calc(100% + 0.35em);
+  text-align: center;
+  color: var(--cream);
+  font: 700 max(12px, 1.5em) / 1.2 var(--serif);
+  letter-spacing: 0.12em;
+  text-shadow: 0 1px 2px var(--ink), 0 0 4px var(--ink);
+}
+#hud #castWindup i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: linear-gradient(90deg, #138da7, #57e5ee 74%, #fff);
+  box-shadow: 0 0 0.7em #55ecff96;
+}
 #hud .hud-frame {
   width: 100%;
   inset: 0;
   filter: drop-shadow(0 3px 4px #031118aa);
   pointer-events: auto;
-}
-#hud .hud-stats {
-  left: 2.1em;
-  top: 5.5em;
-  width: 10.8em;
-  height: 6em;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
-  pointer-events: auto;
-}
-#hud .hud-stats span {
-  display: flex;
-  align-items: center;
-  gap: 0.25em;
-}
-#hud .hud-stats svg {
-  width: 1.55em;
-  height: 1.55em;
-}
-#hud .hud-stats b {
-  color: #e9e4d3;
-  font-size: 1.42em;
-  font-weight: 600;
 }
 #hud #heroBrief {
   width: 10.6em;
@@ -163,11 +165,12 @@
   box-shadow: inset 0 1px #96ffd4aa;
 }
 #hud #mymana i,
+#hud #puppetmana i,
 #hud #targetmana i {
   background: linear-gradient(#55c5ee, #1486d3 50%, #1162b2 54%, #114d8b);
   box-shadow: inset 0 1px #90e5ffb0;
 }
-#hud :is(#mymana, #targetmana).energy i {
+#hud :is(#mymana, #puppetmana, #targetmana).energy i {
   background: linear-gradient(#ffe884, #d99924 49%, #af761d 54%, #815217);
   box-shadow: inset 0 1px #fff0a9;
 }
@@ -284,7 +287,7 @@
   border-color: #c6ffb2;
   box-shadow: 0 0 0.9em 0.16em #69ffae;
 }
-#hud :is(#charges, #flurry, #stars) {
+#hud :is(#charges, .swap-count, #flurry, #stars, #wardCharges) {
   position: absolute;
   display: grid;
   place-items: center;
@@ -315,7 +318,14 @@
     linear-gradient(#40255e, #140f29) padding-box,
     conic-gradient(#dfbaff var(--charged), #544461 0) border-box;
 }
-#hud .hud-R .sealed img {
+#hud #stars.full {
+  color: #fff6cd;
+  background:
+    linear-gradient(#794228, #291432) padding-box,
+    conic-gradient(#ffdd80 var(--charged), #544461 0) border-box;
+  box-shadow: 0 0 0 1px var(--ink), 0 0 .72em #ffb650;
+}
+#hud .hud-slot .sealed img {
   filter: saturate(.47) brightness(.42);
 }
 #hud .hud-R .sealed:not(.waiting) span {
@@ -334,14 +344,14 @@
     conic-gradient(#e1bbff var(--empower), #483460 0) border-box;
   box-shadow: 0 0 0 1px var(--ink), 0 0 .84em #bd7bff;
 }
-#hud .hud-slot .orb.recast {
+#hud .hud-slot .orb:is(.recast, .linked) {
   border: 0.34em solid transparent;
   background:
     linear-gradient(#122c3c, #0b1922) padding-box,
     conic-gradient(#94fff6 var(--recast), #244553 0) border-box;
   box-shadow: 0 0 0 1px var(--ink), 0 0 0.76em #24ebe899;
 }
-#hud .cast.waiting:has(#charges) span {
+#hud .cast.waiting:has(:is(#charges, .swap-count):not([hidden])) span {
   padding-bottom: 0.36em;
 }
 #hud .orb span {
@@ -492,6 +502,55 @@
   position: absolute;
   inset: 0;
 }
+#hud .hud-gear button.orb {
+  border-color: #eac37c;
+  box-shadow: 0 0 0 1px var(--ink), 0 0 0.4em #efb14c4a;
+}
+#hud .hud-gear button.orb:is(:hover, .held) {
+  border-color: var(--aqua);
+  box-shadow: 0 0 0.6em #28dfec99;
+}
+#hud .hud-gear .depleted img {
+  filter: grayscale(.8) brightness(.48);
+}
+#hud .hud-gear span:not(:empty) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: #000d1fad;
+  font-size: 1.38em;
+  color: white;
+  text-shadow: 0 1px 3px black;
+}
+#hud .hud-gear kbd,
+#hud .hud-gear b:not(:empty) {
+  position: absolute;
+  inset: -.15em auto auto -.12em;
+  z-index: 1;
+  min-width: 1.08em;
+  padding: 0 .11em;
+  border-radius: .15em;
+  border: 0;
+  background: #071017dd;
+  font-size: 1.14em;
+  line-height: 1.05;
+  color: var(--cream);
+}
+#hud .hud-gear b:not(:empty) {
+  inset: auto -.1em -.09em auto;
+  font-size: 1.24em;
+  color: var(--aqua);
+}
+#hud .hud-gear .waiting kbd {
+  opacity: .65;
+}
+#hud #wardCharges {
+  right: -.24em;
+  bottom: 1.66em;
+  font-size: 1.1em;
+}
 #hud #ward {
   display: grid;
   justify-items: center;
@@ -578,6 +637,111 @@
 #hud #stardust .ico {
   fill: currentColor;
   width: 1em;
+}
+#hud #maskPanel {
+  right: 1.4em;
+  bottom: calc(100% - .6em);
+  width: 14.8em;
+  height: 3.4em;
+  color: var(--cream);
+}
+#hud #maskToggle,
+#hud #puppetBars,
+#hud #maskList {
+  background: linear-gradient(155deg, #38202b, #120e18f5 84%);
+  border: 1px solid var(--edge);
+  box-shadow: 0 0 0 .16em var(--ink), var(--dim);
+  border-radius: .4em;
+}
+#hud #maskToggle {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+}
+#hud #maskToggle:not(:disabled) {
+  border-color: #ffe7ac;
+  background: linear-gradient(#9b3532, #481a26);
+  box-shadow: 0 0 .8em #fd6a4977, inset 0 0 .5em #f393502e;
+}
+#hud #maskToggle kbd {
+  position: static;
+}
+#hud #maskToggle span,
+#hud #maskToggle b {
+  font-size: 1.52em;
+}
+#hud #maskToggle b {
+  color: #fff4eb;
+}
+#hud #maskList {
+  display: flex;
+  gap: .62em;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + .65em);
+  z-index: 2;
+  padding: .75em;
+  pointer-events: auto;
+}
+@media (pointer: fine) {
+  #hud.controlling #maskList {
+    bottom: calc(100% + 2em);
+  }
+}
+#hud #maskList button {
+  position: relative;
+  width: 5.15em;
+}
+#hud #maskList img {
+  height: auto;
+  aspect-ratio: 1;
+  border: .17em solid var(--edge);
+}
+#hud #maskList button:is([aria-pressed="true"], :hover) img {
+  border-color: var(--aqua);
+  box-shadow: 0 0 .6em #9ce4ff;
+}
+#hud #maskList kbd {
+  bottom: auto;
+  top: -.12em;
+}
+#hud #maskList span {
+  display: block;
+  font-size: 1.4em;
+  margin-top: .24em;
+}
+#hud #puppetBars {
+  position: absolute;
+  width: 14em;
+  right: calc(100% + .62em);
+  bottom: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .3em;
+  padding: .4em .6em;
+}
+#hud #puppetBars :is(strong, span) {
+  font-size: 1.35em;
+}
+#hud #puppetBars span {
+  text-align: right;
+}
+#hud #puppetBars.warning {
+  color: #fff9da;
+  border-color: #ff9678;
+  background: #911e18ed;
+}
+#hud #puppetBars .hud-bar {
+  grid-column: 1 / -1;
+}
+#hud #puppethealth i {
+  background: linear-gradient(#ff8556, #bc3a39 53%, #902124);
+  box-shadow: inset 0 1px #ffb492;
+}
+#hud.controlling :is(.hud-D, .hud-F, #ward, .hud-gear .orb) {
+  filter: grayscale(1) brightness(.55);
 }
 #hud #attack,
 #hud #tower,
@@ -866,6 +1030,12 @@
     sans-serif;
   color: #ead79d;
 }
+#hud .target-stats {
+  margin-top: 0.4em;
+  font-size: 1.23em;
+  color: #e4d9b9;
+  white-space: nowrap;
+}
 #hud #targetmana {
   margin-top: 0.3em;
 }
@@ -955,13 +1125,12 @@
   }
   #hud kbd,
   #hud .hud-frame,
-  #hud .hud-stats,
   #hud #passive,
-  #hud .hud-gear,
   #hud #hud-target,
   #hud #signals #cameraLock,
   #hud .hud-ranks,
   #hud .orb small,
+  #hud .skill-tip,
   #hud .hud-tip {
     display: none;
   }
@@ -970,6 +1139,10 @@
     width: auto;
     height: auto;
     margin: 0;
+  }
+  #hud #castWindup {
+    bottom: calc(var(--pad-b) + 2.7 * var(--orb));
+    width: min(24vw, 26em);
   }
   #hud #ribbon {
     padding-right: var(--pad-r);
@@ -1040,7 +1213,7 @@
     height: calc(0.65 * var(--orb));
     border-radius: 50%;
   }
-  #hud #charges {
+  #hud :is(#charges, .swap-count) {
     font-size: calc(0.29 * var(--orb));
     right: -0.12em;
   }
@@ -1083,12 +1256,52 @@
     top: calc(var(--mini) + 2em);
     left: var(--pad-l);
   }
+  #hud .hud-gear {
+    inset: auto calc(var(--pad-r) + 7.8 * var(--orb)) var(--pad-b) auto;
+    /* Fold to two columns before reaching the resting movement stick. */
+    left: 25vw;
+    justify-content: end;
+    grid-template-columns: repeat(auto-fit, calc(.78 * var(--orb)));
+    max-width: calc(2.66 * var(--orb) + 1px);
+    margin-left: auto;
+    gap: calc(.16 * var(--orb));
+    width: auto;
+  }
+  #hud .hud-gear button:not(.orb) {
+    display: none;
+  }
+  #hud .hud-gear button.orb {
+    border: .16em solid #eac37c;
+    border-radius: 18%;
+  }
+  #hud .hud-gear b:not(:empty),
+  #hud #wardCharges {
+    font-size: calc(.27 * var(--orb));
+  }
+  #hud #wardCharges {
+    bottom: -.15em;
+  }
   #hud #stardust {
     height: calc(var(--orb) * 0.68);
     width: calc(0.85 * var(--mini));
     top: calc(var(--mini) + 2em);
     left: calc(var(--pad-l) + 0.75 * var(--mini) + 0.4em);
     font-size: 1em;
+  }
+  #hud #maskPanel {
+    inset: calc(var(--mini) + 2em) auto auto calc(var(--pad-l) + .75 * var(--mini) + .5em);
+    width: max(10em, var(--mini));
+    height: calc(.72 * var(--orb));
+  }
+  #hud #maskList,
+  #hud #puppetBars {
+    inset: calc(100% + .55em) auto auto calc(-.75 * var(--mini) - .5em);
+  }
+  #hud #maskList button {
+    width: max(5em, .96 * var(--orb));
+  }
+  #hud #maskList:not([hidden]) + #puppetBars {
+    visibility: hidden;
   }
   #hud #stardust b {
     font-size: 1.57em;
@@ -1331,6 +1544,10 @@
   }
 }
 @media (pointer: coarse) and (orientation: portrait) {
+  #hud #castWindup {
+    bottom: calc(var(--pad-b) + 6.2 * var(--orb));
+    width: 36vw;
+  }
   #hud {
     --orb: 10.7vw;
     --mini: 28vw;
@@ -1339,6 +1556,12 @@
   #hud #stick-area {
     height: 40%;
     width: 44%;
+  }
+  #hud .hud-gear {
+    left: auto;
+    width: calc(2.66 * var(--orb) + 1px);
+    right: calc(var(--pad-r) + .18 * var(--orb));
+    bottom: calc(var(--pad-b) + 5 * var(--orb));
   }
   #hud #stick {
     /* Keep the resting stick below the trinket on tall phones. */

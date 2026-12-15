@@ -1,8 +1,8 @@
 // Real-time training room. Only skip the draft countdown.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright'
 import { createCamera } from '../client/camera.js'
 import { createGameServer } from '../server/index.js'
 import { advanceDraft } from './draft-test.js'
@@ -10,10 +10,7 @@ import { advanceDraft } from './draft-test.js'
 const output = 'work/practice-qa'
 await mkdir(output, { recursive: true })
 const server = createGameServer()
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 
 async function practice(touch) {
   const viewport = touch ? { width: 844, height: 390 } : { width: 1280, height: 720 }
@@ -43,13 +40,7 @@ async function practice(touch) {
   async function until(check) {
     if (!check()) await socket.waitForEvent('framereceived', { predicate: check, timeout: 6000 })
   }
-  const click = async selector => {
-    if (touch) return page.tap(selector)
-    if (!state) return page.click(selector)
-    // While pointer-locked the native click target stays at the anchor.
-    const b = await page.locator(selector).boundingBox()
-    await mouse.click(b.x + b.width / 2, b.y + b.height / 2)
-  }
+  const click = selector => touch ? page.tap(selector) : page.click(selector)
   const shot = name => page.screenshot({ path: output + '/' + name + '.jpg', quality: 92 })
   await click('[data-action=solo]')
   for (const id of [5, 6]) {

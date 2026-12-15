@@ -1,0 +1,147 @@
+#hud .hero-info {
+  inset: 0;
+  pointer-events: none;
+}
+#hud .hero-summary,
+#hud #runeSheet {
+  position: absolute;
+  left: 1.6em;
+  top: 5em;
+  width: 9.1em;
+  height: 7.85em;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  pointer-events: auto;
+}
+#hud .hero-summary span {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  gap: 0.15em;
+}
+#hud .hero-summary svg {
+  width: 1.35em;
+  height: 1.35em;
+}
+#hud .hero-summary b {
+  color: #f1f1df;
+  font-size: 1.39em;
+  font-weight: 600;
+}
+#hud #runeSheet {
+  grid-template-columns: 1fr;
+  justify-items: center;
+  align-content: center;
+  gap: 0.6em;
+  color: #a2c5e8;
+}
+#hud #runeSheet svg {
+  width: 3em;
+  color: #76bcfa;
+  filter: drop-shadow(0 0 0.45em #286bb8);
+}
+#hud #runeSheet span {
+  font-size: 1.45em;
+}
+
+/* Both 32° sectors pivot around the portrait centre at (17.8, 7.6). */
+#hud .hero-sector {
+  position: absolute;
+  top: 7.5em;
+  left: 10.75em;
+  width: 3.3em;
+  height: 3.9em;
+  clip-path: polygon(0 0, 79% 0, 85% 36%, 100% 66%, 31% 100%, 10% 54%);
+  transform-origin: 7.05em 0.1em;
+  color: #64f8cf;
+  --selected: #0d534d;
+}
+#hud #runeInfo {
+  rotate: -32deg;
+  color: #73bfff;
+  --selected: #164492;
+}
+#hud .hero-sector svg {
+  display: block;
+  width: 100%;
+  pointer-events: none;
+}
+#hud .sector-rim {
+  fill: #081524;
+  stroke: #c7a762;
+  stroke-width: 1.75;
+}
+#hud .sector-mark {
+  fill: currentColor;
+  filter: drop-shadow(0 0 2px currentColor);
+}
+#hud .hero-sector:is([aria-expanded="true"], :focus-visible, :hover) .sector-rim,
+#hud #runeSheet[hidden] ~ #heroInfo .sector-rim {
+  fill: var(--selected);
+  stroke: #ffe6aa;
+}
+#hud .hero-sector:active:not(:disabled) {
+  transform: none;
+}
+
+#hud #heroSheet {
+  position: absolute;
+  right: calc(100% + 0.65em);
+  bottom: 0.45em;
+  width: 25.5em;
+  padding: 1em 1.3em;
+  color: #e0e4e3;
+  background: linear-gradient(155deg, #0b1e2afc, #030d18fa);
+  border: 1px solid var(--edge);
+  box-shadow: 0 0 0 0.15em #061019, 0 0.25em 1.2em #010a12ac;
+  pointer-events: auto;
+}
+#hud #heroSheet header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  color: var(--cream);
+  font-size: 1.66em;
+  padding-bottom: 0.5em;
+  margin-bottom: 0.35em;
+  border-bottom: 1px solid #8e784d;
+}
+#hud #heroSheet dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  font-size: 1.54em;
+  font-weight: 400;
+  line-height: 1.48;
+}
+#hud #heroSheet dt {
+  color: #bdcbd5;
+}
+#hud #heroSheet dd {
+  text-align: right;
+  margin: 0;
+  font-weight: 600;
+}
+#hud #heroSheet dl :is(:nth-child(9), :nth-child(10)) {
+  border-top: 1px solid #86734f8c;
+  padding-top: 0.36em;
+  margin-top: 0.36em;
+}
+@media (max-width: 1140px) {
+  #hud #heroSheet {
+    width: 23.45em;
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  #hud #heroSheet {
+    right: auto;
+    bottom: 17em;
+    left: 0.85em;
+  }
+}
+@media (pointer: coarse) {
+  #hud .hero-info {
+    display: none;
+  }
+}

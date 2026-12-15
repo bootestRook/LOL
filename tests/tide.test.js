@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
@@ -6,18 +7,27 @@ import { blocked, clearLine, map } from '../shared/map.js'
 import { manaCost, skillFor } from '../shared/data.js'
 import { castDuration } from '../client/effects/casts.js'
 
-function match(level = 1) {
+const mitigated = (amount, resist) => Math.round(amount * 100 / (100 + resist))
+const damageTo = (events, target) => events.filter(e => e.kind === 'damage' && e.target === target.id).map(e => e.value)
+const healing = (events, hero) => events.filter(e => e.kind === 'heal' && e.target === hero.id).map(e => e.value)
+
+function match(level = 1, allyType = 1) {
   const seats = Array(10).fill(null)
-  for (const [id, hero] of [[0, 6], [1, 1], [5, 0], [6, 1]]) seats[id] = { hero, bot: false }
+  for (const [id, hero] of [[0, 6], [1, allyType], [5, 0], [6, 1]]) seats[id] = { hero, bot: false }
   const sim = new Simulation(seats)
   const [h, ally, foe, other] = sim.heroes
   while (h.level < level) sim.gainXp(h, h.nextXp - h.xp)
   Object.assign(h, { x: 60, y: 60, ranks: [1, 1, 0, 1] })
   const step = (frames = 1) => {
-    for (let i = 0; i < frames; i++) sim.tick()
+    const events = []
+    for (let i = 0; i < frames; i++) {
+      sim.tick()
+      events.push(...sim.events)
+    }
+    return events
   }
   const minion = (team, x) => sim.add({
-    kind: 'minion', type: 'melee', lane: 1, team, x, y: 60, r: 0.4, hp: 650, stun: 10,
+    kind: 'minion', type: 'melee', lane: 1, team, x, y: 60, r: 0.4, hp: 650, armor: 0, mr: 0, stun: 10,
   })
   return { sim, h, ally, foe, other, step, minion }
 }
@@ -26,9 +36,9 @@ test('energy stays at 200 capacity and 10 per second after levels, mana items an
   const { sim, h, step } = match()
   Object.assign(h, map.spawns[0], { level: 13, gold: 2000, mana: 40 })
   h.buffs.blue = 30
-  sim.buy(h, 3)
-  sim.buy(h, 6)
-  assert.deepEqual(h.items, [3, 6])
+  sim.buy(h, 1027)
+  sim.buy(h, 1004)
+  assert.deepEqual(h.items, [1027, 1004])
   assert.deepEqual([h.maxMana, h.mana, h.manaRegen], [200, 40, 10])
   Object.assign(h, { x: 60, y: 60 })
   step(20)
@@ -56,6 +66,32 @@ test('normal attacks land after the level-specific windup and stay within one ti
     assert.equal(hits[0], 1 + windup * 20)
     hits.forEach((frame, i) => assert.ok(Math.abs(frame - hits[0] - i * 20 / rate) < 1))
   }
+})
+
+test('an attack-speed aura slows both the starting rate and all bonuses, including 双潮', () => {
+  // 望舒 starts at 0.658 but gains only 0.625 attacks/sec per 100% bonus.
+  const { sim, h, foe, ally, step } = match(6, 2)
+  foe.gold = 2500
+  sim.buy(foe, 3110)
+  sim.buy(ally, 1042)
+  Object.assign(ally, { x: 63, y: 63 })
+  const rate = 1 / h.interval, allyRate = 1 / ally.interval
+  assert.ok(Math.abs(allyRate - (0.658 + 0.625 * 0.1)) < 1e-7)
+  Object.assign(foe, { x: 63, y: 60 })
+  step()
+  assert.ok(Math.abs(1 / h.interval - rate * 0.8) < 1e-7)
+  assert.ok(Math.abs(1 / ally.interval - allyRate * 0.8) < 1e-7)
+  assert.ok(cast(sim, h, 3))
+  const boosted = rate + 0.4 * 0.651
+  assert.ok(Math.abs(1 / h.interval - boosted * 0.8) < 1e-7)
+  step()
+  assert.ok(Math.abs(1 / h.interval - boosted * 0.8) < 1e-7)
+  Object.assign(foe, map.spawns[1])
+  step()
+  assert.ok(Math.abs(1 / h.interval - boosted) < 1e-7)
+  assert.ok(Math.abs(1 / ally.interval - allyRate) < 1e-7)
+  step(60)
+  assert.ok(Math.abs(1 / h.interval - rate) < 1e-7)
 })
 
 test('each cast refreshes two faster attacks, with separate first and second energy returns', () => {
@@ -136,10 +172,13 @@ test('Q travels after windup, hits only the first blocker and loses its recast w
 test('Q2 needs its marked enemy in range, tracks movement and scales with health missing on arrival', () => {
   const { sim, h, foe, step } = match()
   Object.assign(foe, { x: 68, y: 60 })
-  h.atk += 50
+  Object.assign(h, map.spawns[0], { gold: 2000 })
+  sim.buy(h, 1038)
+  sim.buy(h, 1036)
+  Object.assign(h, { x: 60, y: 60 })
+  const raw = 60 + 0.9 * 50
   assert.ok(cast(sim, h, 0, 1, 0))
-  step(20)
-  assert.equal(foe.maxHp - foe.hp, 105)
+  assert.deepEqual(damageTo(step(20), foe), [mitigated(raw, foe.armor)])
   foe.y = 52
   assert.equal(cast(sim, h, 0), false)
   assert.equal(h.mana, 160)
@@ -150,10 +189,9 @@ test('Q2 needs its marked enemy in range, tracks movement and scales with health
   assert.ok(Math.abs(h.x - 60 - (16.2 + h.speed) * .15) < 1e-7)
   assert.equal(sim.snapshot(0).units.find(u => u.id === h.id).qTarget, foe.id)
   Object.assign(foe, { y: 57, hp: foe.maxHp / 2 })
-  step(15)
+  assert.deepEqual(damageTo(step(15), foe), [mitigated(raw * 1.5, foe.armor)])
   assert.equal(h.qTarget, null)
   assert.ok(Math.hypot(h.x - foe.x, h.y - foe.y) < 1.5)
-  assert.equal(foe.maxHp / 2 - foe.hp, Math.round(105 * 1.5))
   assert.ok(Math.abs(h.cd[0] - (10 - sim.time)) < 1e-6)
 })
 
@@ -172,7 +210,7 @@ test('Q2 emits one impact at the moving target on the damage frame, never on an 
         assert.ok(h._dash)
         foe.y = 57
         if (outcome === 'lethal') foe.hp = 1
-        if (outcome === 'target dies') sim.damage(ally, foe, foe.hp)
+        if (outcome === 'target dies') sim.damage(ally, foe, foe.hp, true)
         if (outcome === 'flash away') assert.ok(cast(sim, h, 4, -1, 0))
       }
       step()
@@ -214,6 +252,23 @@ test('blind Q and E reveal only their victims as they move in brush, for three a
   }
 })
 
+test('a spell shield blocks the Q or E mark and never unlocks a recast', () => {
+  for (const slot of [0, 1]) {
+    const { sim, h, foe, step } = match()
+    foe.gold = 2000
+    sim.buy(foe, 4632)
+    Object.assign(foe, { x: 63, y: 60 })
+    assert.ok(cast(sim, h, slot, 1, 0))
+    const events = step(15)
+    assert.deepEqual(damageTo(events, foe), [])
+    assert.ok(foe.gearCd[4632] > 0)
+    assert.equal(foe.tideMark, undefined)
+    assert.equal(h.qTarget, null)
+    assert.equal(h.recast[slot], 0)
+    assert.ok(h.cd[slot] > 0)
+  }
+})
+
 test('missing Q and E gives the attack buff but no recast, even when an enemy arrives later', () => {
   const { sim, h, foe, step } = match()
   assert.ok(cast(sim, h, 0, 1, 0))
@@ -248,17 +303,16 @@ test('same-tick ward and W cross a ridge, grant a personal shield and allow W2 i
   step(10)
   assert.ok(Math.abs(h.x - point.x) < 0.1)
   assert.equal(blocked(h.x, h.y), false)
-  assert.equal(h.shield, 60)
-  assert.ok(Math.abs(h.cd[3] - 7.4) < 1e-6)
+  assert.equal(h.shield, 65)
+  assert.ok(Math.abs(h.cd[3] - (8 - 0.6)) < 1e-6)
 })
 
 test('Q mark survives a ward hop behind the victim, a backwards kick and a follow-up Q2', () => {
-  const { sim, h, foe, step } = match()
-  h.level = 6
+  const { sim, h, foe, step } = match(6)
   h.ranks[2] = 1
   Object.assign(foe, { x: 63, y: 60 })
   sim.input(h.id, { cast: { skill: 0, x: 1, y: 0 } })
-  step(12)
+  assert.deepEqual(damageTo(step(12), foe), [mitigated(60, foe.armor)])
   assert.equal(h.qTarget, foe.id)
   const ward = { x: 65, y: 60 }
   sim.input(h.id, { ward, cast: { skill: 3, ground: ward, target: -1 - h.id } })
@@ -266,32 +320,34 @@ test('Q mark survives a ward hop behind the victim, a backwards kick and a follo
   assert.ok(h.x > foe.x)
   assert.equal(h.qTarget, foe.id)
   sim.input(h.id, { cast: { skill: 2, target: foe.id, x: -2, y: 0 } })
-  step(23)
+  assert.deepEqual(damageTo(step(23), foe), [mitigated(155, foe.armor)])
   assert.ok(foe.x < 58)
-  assert.equal(foe.maxHp - foe.hp, 210)
+  const raw = 60 * (2 - foe.hp / foe.maxHp)
   sim.input(h.id, { cast: { skill: 0, x: 0, y: 0 } })
-  step(15)
+  assert.deepEqual(damageTo(step(15), foe), [mitigated(raw, foe.armor)])
   assert.ok(h.x < 60)
-  assert.equal(foe.maxHp - foe.hp, 210 + Math.round(60 * (1 + 210 / foe.maxHp)))
 })
 
-test('W rejects hostile units and wards, shares the shield only with allied heroes and always has an eight-second cooldown', () => {
+test('W rejects hostile units and wards and shares its AP shield only with allied heroes', () => {
   for (const share of [false, true]) {
     const { sim, h, ally, foe, step, minion } = match()
     const target = share ? Object.assign(ally, { x: 65, y: 60 }) : minion(0, 65)
     Object.assign(foe, { x: 62, y: 60, ward: { x: 63, y: 60, id: foe.id, remaining: 60 } })
     for (const id of [foe.id, -1 - foe.id])
       assert.equal(cast(sim, h, 3, 2, 0, false, id), false)
-    h.ap = 40
+    Object.assign(h, map.spawns[0], { gold: 1000 })
+    sim.buy(h, 1052)
+    sim.buy(h, 1052)
+    Object.assign(h, { x: 60, y: 60 })
     assert.ok(cast(sim, h, 3, 5, 0, false, target.id))
     assert.equal(h.mana, 150)
     step(12)
-    assert.equal(h.shield, 92)
-    assert.equal(target.shield, share ? 92 : 0)
+    assert.equal(h.shield, 93)
+    assert.equal(target.shield, share ? 93 : 0)
     step(48)
     assert.equal(h.shield, 0)
     assert.equal(h.recast[3], 0)
-    assert.ok(Math.abs(h.cd[3] - 5) < 1e-6)
+    assert.ok(Math.abs(h.cd[3] - (8 - 3)) < 1e-6)
   }
 })
 
@@ -304,19 +360,19 @@ test('W2 heals fully on single hits, less on area damage to minions and monsters
     sim.damage(foe, h, 500)
     h.spells = [4, 6]
     assert.ok(cast(sim, h, 3) && cast(sim, h, 3))
-    const hp = h.hp
+    const wave = mitigated(60, creep.armor)
+    const slam = 35 + 0.9 * h.atk
+    const area = mitigated(slam, creep.mr)
     assert.ok(cast(sim, h, 0, 1, 0))
-    step(15)
-    assert.equal(h.hp - hp, 6)
+    assert.deepEqual(healing(step(15), h), [Math.round(wave * 0.1)])
     assert.ok(cast(sim, h, 1))
-    step(6)
-    assert.equal(h.hp - hp, 6 + Math.round(94 * 0.1) + Math.round(94 * 0.1 / 3))
+    assert.deepEqual(healing(step(6), h), [Math.round(mitigated(slam, foe.mr) * 0.1), Math.round(area * 0.1 / 3)])
     const healed = h.hp
     assert.ok(cast(sim, h, 4, 0, 3))
     assert.ok(cast(sim, h, 5, 3, 0))
-    assert.equal(creep.maxHp - creep.hp, 60 + 94 + 450)
-    step(60)
+    assert.equal(creep.maxHp - creep.hp, wave + area + 450)
     assert.equal(h.hp, healed)
+    assert.deepEqual(healing(step(60), h), [])
     assert.ok(!h.buffs.omnivamp)
   }
 })
@@ -328,7 +384,7 @@ test('E2 requires a nearby marked enemy, ignores later arrivals and wears off gr
   step(4)
   assert.equal(foe.hp, foe.maxHp)
   step()
-  assert.equal(foe.maxHp - foe.hp, 94)
+  assert.equal(foe.maxHp - foe.hp, mitigated(35 + 0.9 * h.atk, foe.mr))
   assert.equal(cast(sim, h, 1), false)
   step(2)
   Object.assign(other, { x: 60, y: 62 })
@@ -345,6 +401,41 @@ test('E2 requires a nearby marked enemy, ignores later arrivals and wears off gr
   assert.equal(speed(), foe.speed)
 })
 
+test('a second E with high haste clears old marks even when the new shock misses', () => {
+  const { sim, h, foe, step } = match(18)
+  h.ranks[1] = 5
+  // Recast at 3.2s, before the first four-second mark can expire naturally.
+  h.abilityHaste = 150
+  Object.assign(foe, { x: 63, y: 60 })
+  assert.ok(cast(sim, h, 1))
+  step(8)
+  assert.ok(cast(sim, h, 1))
+  foe.x = 70
+  step(56)
+  assert.equal(foe.tideMark, h.id)
+  assert.ok(cast(sim, h, 1))
+  step(5)
+  assert.equal(foe.tideMark, undefined)
+  assert.equal(h.recast[1], 0)
+})
+
+test('E2 scales the starting slow with resistance and the decay time with tenacity', () => {
+  const { sim, h, foe, step } = match()
+  foe.gold = 5000
+  sim.buy(foe, 3009)
+  sim.buy(foe, 3053)
+  Object.assign(foe, { x: 63, y: 60 })
+  assert.ok(cast(sim, h, 1))
+  step(8)
+  assert.ok(cast(sim, h, 1))
+  const initial = 0.35 * 0.75
+  assert.equal(foe._slow, initial)
+  step(32)
+  assert.ok(Math.abs(foe._slow - initial / 2) < 1e-6)
+  step(32)
+  assert.equal(foe._slow, 0)
+})
+
 test('E plus a last-frame Flash marks enemies around the new position only', () => {
   const { sim, h, foe, other, step } = match()
   Object.assign(foe, { x: 58, y: 60 })
@@ -354,7 +445,7 @@ test('E plus a last-frame Flash marks enemies around the new position only', () 
   sim.input(h.id, { cast: { skill: 4, x: 4, y: 0 } })
   step()
   assert.equal(foe.hp, foe.maxHp)
-  assert.equal(other.maxHp - other.hp, 94)
+  assert.equal(other.maxHp - other.hp, mitigated(35 + 0.9 * h.atk, other.mr))
   assert.equal(other.tideMark, h.id)
 })
 
@@ -374,7 +465,7 @@ test('E2 can be used during a W dash without ending it, and cleanse removes the 
   assert.ok(cast(sim, foe, 5))
   step(10)
   assert.equal(foe._slow, 0)
-  assert.equal(ally.shield, 60)
+  assert.equal(ally.shield, 65)
 })
 
 test('death clears unspent recasts and empowerment, preserving the original cooldowns', () => {

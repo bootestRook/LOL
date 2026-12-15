@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { starLimit } from '../shared/data.js'
+import { marionetteGeometry } from './models/marionette.js'
 
 const tau = Math.PI * 2
 const sides = [-1, 1]
@@ -152,6 +153,12 @@ function sculpture() {
     facets(rings, [shade, hue, bright(hue, 2.5), silver, hue, shade, hue, bright(hue)])
   }
 
+  // The underside of a fold gets its own normals and darker paper.
+  function fold(a, b, c, hue, underside) {
+    indices.push(point(...a, hue), point(...b, hue), point(...c, hue),
+      point(...a, underside), point(...c, underside), point(...b, underside))
+  }
+
   function finish() {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
@@ -160,7 +167,7 @@ function sculpture() {
     g.computeVertexNormals()
     return g
   }
-  return { sweep, oval, facets, jewel, finish }
+  return { sweep, oval, facets, jewel, fold, finish }
 }
 
 function wrappedGrip({ sweep }, hue) {
@@ -587,6 +594,67 @@ function starblade() {
   return [body, dial, radiance].map(part => part.finish().rotateX(Math.PI / 2))
 }
 
+// A lacquered kite reel. The spool spins on the handle axle while the
+// thread and the folded swallow bank together about the unwinding point.
+function kiteReel() {
+  const handle = sculpture(), spool = sculpture(), kite = sculpture()
+  const lacquer = 0x063e3a, vermilion = 0xeb4e1b, ivory = 0xfff6d9, mint = 0x73ffdd
+  handle.sweep(lacquer, [[0, -.22, .032, bronze], [0, -.176, .044, gold],
+    [0, -.15, .039], [0, .081, .036], [0, .134, .043, gold], [0, .287, .031, bronze]])
+  handle.jewel(0, -.222, 0, .033, .062, .031, vermilion, gold)
+  for (const s of sides) {
+    handle.sweep(gold, [[s * .025, -.189, .009], [s * .026, -.112, .006, salt],
+      [s * .022, .137, .009]], .028, 1, 5)
+  }
+
+  function rim(radius, z, width, tint) {
+    const ring = []
+    for (let j = 0; j <= 28; j++) {
+      const a = j * tau / 28
+      ring.push([radius * Math.cos(a), radius * Math.sin(a), width])
+    }
+    spool.sweep(tint, ring, z, 1, 5)
+  }
+  for (let i = -2; i <= 2; i++) rim(.163, i * .024, .015, i % 2 ? salt : ivory)
+  for (const s of sides) {
+    spool.oval(0, 0, s * .059, .191, .191, .025, lacquer, 0, 18)
+    rim(.188, s * .063, .012, gold)
+    rim(.078, s * .087, .011, gold)
+    spool.oval(0, 0, s * .085, .052, .052, .029, gold)
+    spool.jewel(0, 0, s * .111, .022, .032, .018, mint, teal)
+    // Raised cloud scrolls on the two cheeks of the reel.
+    const scroll = [[.005, .187, 0], [.112, .126, .013], [.098, .082, .017],
+      [.057, .103, .01], [.02, .111, .013], [.018, .142, .011], [.045, .139, 0]]
+    for (let i = 0; i < 4; i++) {
+      const a = i * tau / 4
+      spool.sweep(gold, scroll.map(([x, y, r]) => [x * Math.cos(a) - y * Math.sin(a),
+        x * Math.sin(a) + y * Math.cos(a), r]), s * .08, .78, 5, 2)
+    }
+  }
+
+  kite.sweep(ivory, [[0, 0, .005], [-.082, .157, .004], [-.228, .314, .004, mint, .023],
+    [-.39, .442, .005, salt, .08]], 0, 1, 5, 4)
+  // Sharp ridgelines along the centre fold and the banked wings.
+  const breast = [-.39, .442, .08], back = [-.408, .49, .066], tail = [-.29, .431, .026]
+  kite.fold([-.536, .521, .111], breast, back, salt, ivory)
+  kite.fold(back, breast, tail, ivory, gold)
+  kite.oval(-.465, .485, .098, .007, .007, .012, bronze, 0, 6)
+  for (const s of sides) {
+    const elbow = [-.373, .483 + s * .119, .081 + s * .099]
+    const tip = [-.214, .45 + s * .207, .067 + s * .188]
+    const crease = [-.319, .47 + s * .084, .091 + s * .073]
+    const joint = s > 0 ? back : breast
+    kite.fold(joint, elbow, crease, ivory, salt)
+    kite.fold(crease, elbow, tip, 0xffc774, ivory)
+    kite.fold(joint, crease, tail, gold, 0xffcd88)
+    kite.sweep(gold, [[joint[0], joint[1], .007, salt, joint[2]],
+      [elbow[0], elbow[1], .006, ivory, elbow[2]], [tip[0], tip[1], 0, mint, tip[2]]], 0, 1, 4)
+    kite.sweep(salt, [[-.348, .46, .026, ivory, .055], [-.254, .423 + s * .029, .018, gold, .019 + s * .025],
+      [-.116, .376 + s * .049, 0, ivory, -.04 + s * .051]], 0, .3, 4)
+  }
+  return [handle.finish(), spool.finish(), kite.finish()]
+}
+
 // Hand-held geometry, flare colour and size. 沧律 wears independent cuffs.
 const relics = [
   [sword, jade, .3],
@@ -597,6 +665,7 @@ const relics = [
   [sundial, 0xff7526, .72],
   null,
   [starblade, 0xe1adff, .39],
+  [kiteReel, 0x75ffdf, .33],
 ]
 const cache = []
 const luminous = new T.MeshBasicMaterial({ vertexColors: true })
@@ -647,8 +716,52 @@ function tideCuffs() {
   return { root, update, dispose() { root.clear() } }
 }
 
+const miniatureScale = .46, miniatureDrop = 1.245
+let stringGeometry
+
+function puppetStrings() {
+  // Anchor the five lines to the wooden shoulders, wrists and topknot
+  // in the little figure's bind pose.
+  const strings = sculpture()
+  function tie(x, y, z, finger) {
+    strings.sweep(salt, [[finger, 0, .004], [x * miniatureScale, y * miniatureScale - miniatureDrop,
+      .004, 0xff9538, z * miniatureScale]], 0, 1, 5)
+  }
+  for (const s of sides) {
+    tie(.27 * s, 1.898, -.04, .017 * s)
+    tie(.55 * s, 1.29, .085, .043 * s)
+  }
+  tie(0, 2.384, -.138, 0)
+  return strings.finish()
+}
+
+function stringDoll() {
+  const root = new T.Group()
+  const { geometry } = cache[9] ??= marionetteGeometry(sculpture)
+  const figure = new T.Mesh(geometry, metal)
+  figure.scale.setScalar(miniatureScale)
+  figure.position.y = -miniatureDrop
+  const strings = new T.Mesh(stringGeometry ??= puppetStrings(), luminous)
+  root.add(figure, strings)
+  function update(t, dt, { attack, inBrush, unit, skill, deployed }) {
+    root.visible = !deployed && !unit?.backlash
+    const cast = skill === 0 ? Math.sin(Math.PI * attack) : 0
+    root.rotateZ(.07 * Math.sin(t * 3.4))
+    root.rotateX(.051 * Math.sin(t * 3.9))
+    root.scale.setScalar(.84 + .21 * cast)
+    figure.material = inBrush ? coveredMetal : metal
+    strings.material = inBrush ? coveredGlow : luminous
+  }
+  return { root, update, dispose() { root.clear() } }
+}
+
+export function puppetGeometry(skeleton) {
+  return (cache[9] ??= marionetteGeometry(sculpture)).bind(skeleton)
+}
+
 export function createRelic(type) {
   if (type === 6) return tideCuffs()
+  if (type === 9) return stringDoll()
   const root = new T.Group()
   const [build, color, size] = relics[type]
   const geometries = cache[type] ??= build()
@@ -680,6 +793,11 @@ export function createRelic(type) {
   } else if (type === 7) {
     detail.position.z = .283
     light.position.z = .995
+  } else if (type === 8) {
+    detail.position.set(0, .302, .073)
+    spark.position.set(-.16, .333, .073)
+    spark.add(light)
+    light.position.set(-.39, .445, .083)
   }
   light.scale.setScalar(size)
   let trail = 0, covered = false
@@ -722,13 +840,24 @@ export function createRelic(type) {
       detail.position.y = .521 + .013 * Math.sin(t * 4)
       detail.rotation.y = t * 1.5
     } else if (type === 5) {
-      spark.visible = light.visible = !unit?.burnCd
-      detail.rotation.y += dt * (spark.visible ? 1.53 + pulse * 5 : .29)
+      // Carry the last glint to the tip as the hit spends the burn.
+      // The enamel itself goes dark on the authoritative contact frame.
+      spark.visible = !unit?.burnCd
+      trail = spark.visible ? 1 : Math.max(0, trail - 12 * dt)
+      const charge = skill === -1 || skill === 2 ? pulse : 0
+      light.visible = trail > 0
+      light.position.z = .86 + .31 * charge
+      light.scale.setScalar(size * (1 + .09 * Math.sin(t * 3) + 1.35 * charge) * trail)
+      detail.rotation.y += dt * (spark.visible ? 1.53 + charge * 9 : .29)
     } else if (type === 7) {
       const charge = unit ? unit.stars / starLimit : 1
       detail.rotation.y += dt * (.37 + .76 * charge + 4 * pulse)
-      spark.visible = unit ? unit.empower > 0 : skill === 1
+      spark.visible = unit ? unit.empower > 0 || unit.stars === starLimit : skill === 1
       light.scale.multiplyScalar(.73 + .68 * charge + (spark.visible ? .62 : 0))
+    } else if (type === 8) {
+      detail.rotation.z += dt * (.72 + pulse * 9)
+      spark.rotation.set(.19 * Math.sin(t * 5) + .21 * pulse, .24 * Math.cos(t * 3),
+        .085 * Math.sin(t * 3.5) - .24 * pulse)
     }
   }
   return {

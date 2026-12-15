@@ -1,5 +1,12 @@
 import { move } from '../shared/map.js'
 
+// The seat keeps its original ID while commands, aiming and the camera
+// temporarily belong to another unit.
+export function controlledHero(units, id) {
+  const body = units.find(u => u.id === id)
+  return body.puppetId == null ? body : units.find(u => u.id === body.puppetId)
+}
+
 // A click supplies an endpoint, whereas a stick supplies a direction. Never
 // predict beyond the final short step while waiting for the arrival snapshot.
 function advance(pos, command, speed, seconds, radius) {
@@ -17,7 +24,7 @@ function advance(pos, command, speed, seconds, radius) {
 // Only the displayed position is predicted. Range checks, spells and collision
 // outcomes always use the simulation's position.
 export function playerMotion(last, me, command, dt, age, from = me) {
-  if (!last || !me.hp || me.stun || me.root || me.airborne || me.dashing || me.recall || age > 0.12) return me
+  if (!last || !me.hp || me.stun || me.root || me.binding || me.airborne || me.dashing || me.recall || age > 0.12) return me
   // Only the host knows the route for a targeted spell or touch pursuit.
   // Correcting towards a succession of stationary predictions pulses at 20 Hz.
   if (!(command.x || command.y) && (command.cast?.chase || command.priority)) {

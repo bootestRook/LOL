@@ -1,5 +1,5 @@
 import { brushAt, clearLine, pathfind } from '../shared/map.js'
-import { canAttack, distSq, inside } from '../shared/aim.js'
+import { attackDistanceSq, canAttack, distSq, inside } from '../shared/aim.js'
 
 const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y)
 const attackable = (me, u) => u?.hp > 0 && !u.hidden && !u.locked && canAttack(me, u)
@@ -92,8 +92,8 @@ export function createOrders(input, getMe, getUnits) {
       nearest = Infinity
     for (const u of units) {
       // Hitting a lantern changes its detonation timing. Only a direct order may target one.
-      if (u.kind === 'keg' || !attackable(me, u) || (!sweep && u.team === 2)) continue
-      const fromHero = distSq(me, u)
+      if (u.kind === 'keg' || u.kind === 'ward' || !attackable(me, u) || (!sweep && u.team === 2)) continue
+      const fromHero = attackDistanceSq(me, u)
       if (fromHero > (me.range + u.r + 1e-7) ** 2) continue
       // A fresh attack-move click can retarget. Between clicks keep the
       // chosen enemy while visible and in range, even as units cross.
@@ -170,7 +170,7 @@ export function createOrders(input, getMe, getUnits) {
       return stop()
     }
     if (lock != null) {
-      if (distance(me, target) <= me.range + target.r + 1e-7) return attack(lock)
+      if (attackDistanceSq(me, target) <= (me.range + target.r + 1e-7) ** 2) return attack(lock)
       if (!route.length || distance(target, lastGoal) > 0.4) routeTo(me, target)
       return follow(me, now, target)
     }
@@ -194,6 +194,11 @@ export function createOrders(input, getMe, getUnits) {
   }
   return {
     issue, clear, stop, update, cast, landStrike,
+    switchActor() {
+      clear()
+      previous = { x: 0, y: 0, attack: false, target: null, priority: null }
+      nextTick = 0
+    },
     destination: () => (goal ? route.at(-1) ?? goal : null),
     attackTarget: () => previous.target,
   }

@@ -1,16 +1,22 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
 import { cast } from '../server/abilities.js'
+import { burn } from '../server/lanterns.js'
 import { map } from '../shared/map.js'
 import { kegLink } from '../shared/data.js'
+
+const damageTo = (events, unit) => events.filter(e => e.kind === 'damage' && e.target === unit.id).map(e => e.value)
+const blast = (raw, unit) => Math.round(raw * 100 / (100 + 0.6 * unit.armor))
 
 function match(level = 6) {
   const seats = Array(10).fill(null)
   for (const [id, hero] of [[0, 5], [1, 1], [5, 0], [6, 5]]) seats[id] = { hero, bot: false }
   const sim = new Simulation(seats)
   const [h, ally, foe, rival] = sim.heroes
-  Object.assign(h, { x: 60, y: 60, level, points: 4 })
+  while (h.level < level) sim.gainXp(h, h.nextXp - h.xp)
+  Object.assign(h, { x: 60, y: 60, points: 4 })
   for (const learn of [1, 0, 3, 2]) sim.input(h.id, { learn })
   const advance = (frames) => {
     const events = []
@@ -26,6 +32,25 @@ function match(level = 6) {
   }
   return { sim, h, ally, foe, rival, advance, place }
 }
+
+test('淬火 rounds ten true damage ticks cumulatively, scales with bonus AD and halves against towers', () => {
+  const { sim, h, foe, advance } = match(18)
+  Object.assign(foe, { x: 64, y: 60 })
+  Object.assign(h, map.spawns[0])
+  sim.buy(h, 1036)
+  assert.equal(h.atk - h.baseAtk, 10)
+  Object.assign(h, { x: 60, y: 60 })
+  const tower = sim.add({ kind: 'tower', team: 1, x: 68, y: 60, hp: 3000, armor: 80 })
+  for (const target of [foe, tower]) {
+    h.burnCd = 0
+    burn(sim, h, target)
+    burn(sim, h, target)
+    const ticks = damageTo(advance(50), target)
+    assert.equal(ticks.length, 10)
+    const raw = 45 + 17 * 11 + 0.85 * 10
+    assert.equal(ticks.reduce((sum, x) => sum + x, 0), Math.round(raw * (target === tower ? 0.5 : 1)))
+  }
+})
 
 test('three pips at placement, level breakpoints, finite lifetime and no passive vision', () => {
   for (const [level, ticks] of [[1, 40], [6, 40], [7, 20], [12, 20], [13, 10], [18, 10]]) {
@@ -59,12 +84,12 @@ test('placement lock and serial recharge are independent and run while dead', ()
   place(6)
   assert.equal(h.charges, 0)
   assert.equal(h.cd[1], h.recharge)
-  advance(305)
-  sim.damage(foe, h, h.hp)
+  advance(17 * 20 - 20 - 15)
+  sim.damage(foe, h, h.hp, true)
   advance(15)
   assert.equal(h.hp, 0)
   assert.deepEqual([h.charges, h.cd[1], h.recharge], [1, 0, 17])
-  advance(680)
+  advance(2 * 17 * 20)
   assert.deepEqual([h.charges, h.recharge], [3, 0])
 })
 
@@ -72,6 +97,7 @@ test('Q in flight can pick up a fresh E, then chain into another E placed during
   const { h, sim, foe, rival, advance, place } = match(13)
   const first = place(-5)
   advance(20)
+  const speed = h.speed
   h.burnCd = 8
   Object.assign(foe, { x: 58, y: 60 })
   Object.assign(rival, { x: 68, y: 60 })
@@ -81,17 +107,18 @@ test('Q in flight can pick up a fresh E, then chain into another E placed during
   const events = advance(11)
   assert.equal(first.hp, 0)
   assert.equal(h.burnCd, 0)
-  assert.ok(h.speed > 4.14)
-  assert.equal(foe.maxHp - foe.hp, 149)
+  assert.ok(h.speed > speed)
+  const raw = h.atk + 10 + 70
+  assert.deepEqual(damageTo(events, foe), [blast(raw, foe)])
   assert.equal(foe._slow, 0.4)
   h.burnCd = 8
-  advance(1)
+  events.push(...advance(1))
   sim.input(h.id, { cast: { skill: 1, x: 6, y: 0 } })
   events.push(...advance(16))
   assert.deepEqual(events.filter(e => e.kind === 'burst').map(e => e.x), [55, 60.5, 66])
   assert.equal(h.burnCd, 0)
-  assert.equal(foe.maxHp - foe.hp, 149)
-  assert.equal(rival.maxHp - rival.hp, 149)
+  assert.deepEqual(damageTo(events, foe), [blast(raw, foe)])
+  assert.deepEqual(damageTo(events, rival), [blast(raw, rival)])
 })
 
 test('an enemy can deny the last pip, but an ally, a blind click and splash cannot', () => {
@@ -125,11 +152,10 @@ test('buffered Q sticks to the selected unit and a denied lantern never redirect
   shot(foe)
   foe.x = 65
   Object.assign(rival, { x: 63, y: 60 })
-  advance(14)
-  assert.equal(foe.maxHp - foe.hp, 74)
+  assert.deepEqual(damageTo(advance(14), foe), [Math.round((10 + h.atk) * 100 / (100 + foe.armor))])
   assert.equal(rival.hp, rival.maxHp)
   const k = place(3)
-  advance(80)
+  advance(100)
   shot(k)
   sim.input(rival.id, { target: k.id, attack: true })
   advance(6)
@@ -156,13 +182,13 @@ test('the same last-frame blink moves a shot origin but preserves a confirmed ra
 
 test('a minion killed with Q grants bonus gold and star dust in addition to its normal bounty', () => {
   const { sim, h, advance } = match()
-  const minion = sim.add({ team: 1, kind: 'minion', type: 'ranged', lane: 1, hp: 60,
+  const minion = sim.add({ team: 1, kind: 'minion', type: 'ranged', lane: 1, level: 1, hp: 60, gold: 20,
     x: 64, y: 60, r: 0.4, range: 5.5, attackCd: 10, _path: [], _step: 0 })
   const gold = h.gold
   assert.ok(cast(sim, h, 0, 4, 0))
   advance(10)
   assert.equal(minion.hp, 0)
-  assert.deepEqual([h.gold - gold, h.silver, h.cs], [42 + 3, 4, 1])
+  assert.deepEqual([h.gold - gold, h.silver, h.cs], [minion.gold + 3, 4, 1])
 })
 
 test('each Q chain victim pays once, enemy lanterns stay separate, melee earns no star dust', () => {
@@ -188,10 +214,11 @@ test('each Q chain victim pays once, enemy lanterns stay separate, melee earns n
 
 test('a stored Spellblade proc and armor penetration apply once, after the triggering critical strike', () => {
   const { sim, h, foe, place, advance } = match(13)
-  Object.assign(h, map.spawns[0], { gold: 1250 })
-  sim.buy(h, 10)
-  assert.deepEqual([h.crit, h.ap], [0.25, 40])
-  Object.assign(h, { x: 60, y: 60, crit: 1 })
+  // Four 25% crit items guarantee a critical hit without modifying its multiplier.
+  Object.assign(h, map.spawns[0], { gold: 15000 })
+  for (const id of [3057, 3802, 2512, 3046, 6673, 6675]) sim.buy(h, id)
+  assert.deepEqual([h.crit, h.ap], [1, 40])
+  Object.assign(h, { x: 60, y: 60 })
   const k = place()
   sim.input(h.id, { attack: true, target: k.id })
   advance(6)
@@ -199,24 +226,24 @@ test('a stored Spellblade proc and armor penetration apply once, after the trigg
   assert.equal(k.hp, 2)
   assert.equal(h.burnCd, 0)
   advance(5)
-  Object.assign(foe, { x: 64, y: 60, armor: 0.25 })
+  Object.assign(foe, { x: 64, y: 60 })
   assert.ok(cast(sim, h, 0, 2, 0))
-  advance(10)
-  const raw = 2 * (h.atk + 10) + h.baseAtk + 75
-  assert.equal(foe.maxHp - foe.hp, Math.round(raw * 0.85))
+  const events = advance(10)
+  const raw = 2 * (h.atk + 10) + h.baseAtk + 70 + 0.1 * (h.atk - h.baseAtk)
+  assert.deepEqual(damageTo(events, foe), [blast(raw, foe)])
 })
 
 test('W can be issued while stunned, clears movement effects and leaves ignite intact', () => {
   const { sim, h, foe, advance } = match()
-  sim.damage(foe, h, 600)
+  sim.damage(foe, h, 600, true)
   h.buffs.ignite = 3
   sim.stun(h, 1.5)
   sim.slow(h, 0.6, 2)
   sim.input(h.id, { cast: { skill: 3, x: 0, y: 0 } })
-  advance(6)
+  const events = advance(6)
   assert.deepEqual([h.stun, h._slow], [0, 0])
   assert.ok(h.buffs.ignite > 0)
-  assert.equal(h.hp, h.maxHp - 600 + Math.round((45 + 0.13 * 600) * 0.6))
+  assert.equal(events.find(e => e.kind === 'heal' && e.target === h.id).value, Math.round((50 + 0.13 * 600) * 0.6))
 })
 
 test('each upgrade costs 500 at base, no duplicate purchase or equipment slot', () => {
@@ -238,7 +265,8 @@ test('global cast hides distant caster, reveals brush, adds 6 waves, central tru
   const { sim, h, ally, foe, advance } = match()
   h.upgrades.fill(true)
   const { x, y } = map.brush[12]
-  Object.assign(foe, { x, y, armor: 0.5 })
+  sim.buy(foe, 1033)
+  Object.assign(foe, { x, y })
   Object.assign(ally, { x: x + 3, y: y + 3 })
   Object.assign(h, map.spawns[0])
   assert.equal(sim.visible(0, foe), false)
@@ -252,7 +280,11 @@ test('global cast hides distant caster, reveals brush, adds 6 waves, central tru
   assert.equal(ally.speed, speed * 1.4)
   events.push(...advance(160))
   assert.equal(events.filter(e => e.kind === 'rain').length, 6)
-  assert.equal(foe.maxHp - foe.hp, 18 * 20 + 120)
+  const ticks = damageTo(events, foe)
+  const magic = Math.round(35 * 100 / (100 + foe.mr))
+  assert.equal(ticks.length, 19)
+  assert.equal(ticks.filter(x => x === magic).length, 18)
+  assert.equal(ticks.filter(x => x === 105).length, 1)
   assert.equal(sim.visible(0, foe), false)
   advance(41)
   assert.equal(ally.speed, speed)

@@ -1,3 +1,5 @@
+import { castTime, starCutInterval } from '../shared/data.js'
+
 // A small mono sample bank, synthesized once per instrument. Playback, panning,
 // envelopes and the room impulse run on the audio thread, never in the render loop.
 const rate = 24000
@@ -77,12 +79,29 @@ const samples = {
       air * 0.48 * exp(-47 * t),
   ],
   wood: [0.13, (t, air) => (sin(4950 * t) * 0.54 + sin(7700 * t) * 0.29 + air * 0.44) * exp(-49 * t)],
+  // A taut thread rings briefly as the wooden frame takes the strain.
+  thread: [
+    0.39,
+    (t, air) => {
+      const p = tau * 293.66 * t - 3.1 * exp(-t * 56)
+      return (0.52 * sin(p) + 0.21 * sin(2.01 * p)) * exp(-10 * t) +
+        (0.27 * sin(4.08 * p) + 0.18 * sin(6.19 * p) + air * 0.55) * exp(-37 * t)
+    },
+  ],
   rush: [
     0.34,
     (t, air, low) =>
       (air * 0.58 + low * 1.2 + 0.13 * sin(2690 * t - 2530 * t * t)) *
       min(1, t * 13) *
       exp(-max(0, t - 0.085) * 18),
+  ],
+  // A crisp snap as the paper unfolds, then a softer flutter under tension.
+  paper: [
+    0.26,
+    (t, air, low) => {
+      const fold = exp(-54 * t) + 0.56 * exp(-38 * Math.abs(t - 0.055))
+      return (air + low * 0.6) * fold + 0.18 * sin(tau * (720 * t - 930 * t * t)) * exp(-22 * t)
+    },
   ],
   // A short rising bubble and the slower wash behind it share the same
   // pitch controls as the instruments, so each wave can answer the last.
@@ -131,6 +150,41 @@ const samples = {
       const p = tau * (82 * t + 2.45 * (1 - exp(-68 * t)))
       return 0.76 * sin(p) * exp(-22 * t) + 0.26 * sin(1.87 * p) * exp(-42 * t) +
         (air * 0.65 + low * 1.25) * exp(-83 * t)
+    },
+  ],
+  // A dry snap followed by the thin whistle of the departing star.
+  flare: [
+    0.21,
+    (t, air, low) => {
+      const snap = tau * (174 * t - 6.2 * exp(-108 * t))
+      const tail = tau * (1047 * t - 1870 * t * t)
+      return (0.67 * sin(snap) + 0.95 * air + 0.94 * low) * exp(-36 * t) +
+        (0.16 * sin(tail) + 0.38 * air) * min(1, 32 * t) * exp(-17 * t)
+    },
+  ],
+  // Inharmonic partials give the lamp rim a short bronze ring.
+  brass: [
+    0.36,
+    (t, air) => {
+      const p = tau * 440 * t
+      return 0.52 * sin(p) * exp(-14 * t) + 0.32 * sin(p * 2.67) * exp(-19 * t) +
+        (0.21 * sin(p * 5.08) + 0.55 * air) * exp(-49 * t)
+    },
+  ],
+  wick: [
+    0.44,
+    (t, air, low) => {
+      const crackle = (0.5 + 0.5 * sin(195 * t + 3 * sin(53 * t))) ** 4
+      return ((0.27 + 0.68 * crackle) * air + 0.94 * low) * exp(-7 * t)
+    },
+  ],
+  // The pressure wave peaks just behind the crack and clears before the next hop.
+  cinder: [
+    0.48,
+    (t, air, low) => {
+      const p = tau * (67 * t - 5.6 * exp(-35 * t))
+      return (1.1 * air + 0.21 * sin(3.4 * p)) * exp(-20 * t) +
+        (0.51 * sin(p) + 2.3 * low) * min(1, t * 70) * exp(-8 * t)
     },
   ],
   crash: [
@@ -367,6 +421,11 @@ const basics = [
     ['rush', 5, 0.26],
     ['blade', -5, 0.18, 0.04],
   ],
+  [
+    ['paper', -3, 0.32],
+    ['bow', 5, 0.19, 0.03],
+  ],
+  [['thread', 7, 0.25], ['rush', 10, 0.13]],
 ]
 
 // Summoner cues follow the equipped spell even when D and F are exchanged.
@@ -520,14 +579,15 @@ const skills = [
       ['flute', 9, 0.1, 0.115, 0, true],
     ],
   ],
+  // 烛霄 — only the windup plays here for Q. The release can still be cancelled.
   [
     [
-      ['bloom', 9, 0.16],
-      ['chime', 4, 0.12],
+      ['brass', -8, 0.11],
+      ['rush', 5, 0.19, 0.064],
     ],
     [
-      ['wood', -6, 0.27, 0, 0, true],
-      ['chime', -3, 0.16, 0.04, 0, true],
+      ['wood', -9, 0.25, 0, 0, true],
+      ['brass', -3, 0.23, 0.018, 0, true],
     ],
     [
       ['bell', 4, 0.31],
@@ -536,9 +596,9 @@ const skills = [
       ['chime', 9, 0.17, 0.17],
     ],
     [
-      ['zither', 2, 0.18],
-      ['zither', 9, 0.16, 0.11],
-      ['bloom', -3, 0.21, 0.2],
+      ['drop', -5, 0.14],
+      ['rush', 2, 0.16, 0.11],
+      ['prism', 2, 0.23, castTime(5, 3)],
     ],
   ],
   // 沧律 — Q, E, R, W. Play the windups here, impacts on the server's tideHit.
@@ -572,10 +632,10 @@ const skills = [
     ],
     [
       ...[-5, 0, 2, 4, 7].map((pitch, i) => [
-        'prism', pitch, 0.31, i * 0.2, i % 2 ? -0.28 : 0.28, true,
+        'prism', pitch, 0.31, i * starCutInterval, i % 2 ? -0.28 : 0.28, true,
       ]),
-      ['drum', -2, 0.44, 0.8],
-      ['blade', -7, 0.34, 0.8, 0, true],
+      ['drum', -2, 0.44, 4 * starCutInterval],
+      ['blade', -7, 0.34, 4 * starCutInterval, 0, true],
     ],
     [
       ['rush', -3, 0.39, 0, -0.34],
@@ -584,18 +644,73 @@ const skills = [
       ['prism', 0, 0.2, 0.11],
     ],
   ],
+  // 绫鸢 — a falling pluck travels with the swap, whether triggered by E or R.
+  [
+    [
+      ['rush', 4, 0.38],
+      ['paper', 2, 0.36, 0.045, 0, true],
+      ['zither', 7, 0.17, 0.06, 0, true],
+    ],
+    [
+      ['zither', 9, 0.2],
+      ['paper', 5, 0.36],
+      ['zither', 0, 0.25, 0.07, 0, true],
+    ],
+    [
+      ['rush', -5, 0.42],
+      ['drum', 2, 0.38, 0.055, 0, true],
+      ['zither', -5, 0.26, 0.06, 0, true],
+      ['zither', 2, 0.23, 0.13, 0, true],
+      ['chime', 9, 0.2, 0.2, 0, true],
+    ],
+    [
+      ['paper', -7, 0.31, 0, -0.32],
+      ['rush', 2, 0.32],
+      ['paper', 4, 0.27, 0.1, 0.32],
+    ],
+  ],
+  // 绛离 — the master plucks the strings, the puppet answers in wood.
+  [
+    [['thread', 0, 0.36], ['rush', 3, 0.27], ['wood', -8, 0.35, 0.075, 0, true]],
+    [['thread', 9, 0.29, 0, -0.33], ['thread', 2, 0.29, 0.028, 0.33], ['blade', 4, 0.2, 0.03, 0, true]],
+    [['rush', -4, 0.36], ['chime', 7, 0.19], ['wood', -4, 0.29, castTime(9, 2), 0, true], ['thread', 12, 0.34, castTime(9, 2), 0, true]],
+    [['thread', -5, 0.29], ...[-3, 0, 4, 7].map((pitch, i) =>
+      ['paper', pitch, 0.23, 0.075 + i * 0.025, (i - 1.5) * 0.26])],
+  ],
 ]
 
-const starReturn = [
-  ['rush', 10, 0.34],
-  ['prism', 7, 0.18],
-  ['prism', -5, 0.24, 0.08, 0, true],
+const puppetSkills = [
+  [['wood', -8, 0.28], ['rush', 9, 0.29], ['thread', 7, 0.37, 0.07, 0, true]],
+  [['wood', -10, 0.36], ['thread', -5, 0.31, 0.03], ['rush', 2, 0.24]],
+  [['wood', 0, 0.28], ['rush', 2, 0.31], ['thump', 5, 0.35, 0.06, 0, true]],
+  [['thread', 4, 0.35], ['thread', -5, 0.33, 0.055, 0, true], ['wood', -3, 0.28, 0.075, 0, true]],
 ]
+const pullPuppet = [['rush', 5, 0.21], ['wood', -6, 0.3, 0.075, 0, true]]
+const pullOwner = [['thread', -5, 0.32, 0, 0, true], ['thread', 7, 0.34, 0.07]]
+const releaseOwner = [['wood', -3, 0.27], ['thread', 12, 0.23, 0.05]]
 
-const tideRecasts = {
-  0: [['rush', 0, 0.43], ['surf', 7, 0.32], ['drop', -10, 0.2, 0.065, 0, true]],
-  1: [['surf', -6, 0.39], ['drop', 4, 0.19], ['drop', -3, 0.2, 0.095]],
-  3: [['bloom', -5, 0.24], ['drop', 0, 0.17], ['drop', 7, 0.15, 0.11]],
+function puppetCue(e) {
+  if (e.pull) return pullPuppet
+  if (e.binding && e.skill === 3) return pullOwner
+  if (e.binding && e.skill === 2) return releaseOwner
+  return puppetSkills[e.skill]
+}
+
+const recasts = {
+  6: {
+    0: [['rush', 0, 0.43], ['surf', 7, 0.32], ['drop', -10, 0.2, 0.065, 0, true]],
+    1: [['surf', -6, 0.39], ['drop', 4, 0.19], ['drop', -3, 0.2, 0.095]],
+    3: [['bloom', -5, 0.24], ['drop', 0, 0.17], ['drop', 7, 0.15, 0.11]],
+  },
+  7: {
+    0: [['rush', 10, 0.34], ['prism', 7, 0.18], ['prism', -5, 0.24, 0.08, 0, true]],
+  },
+  8: {
+    2: skills[8][1],
+  },
+  9: {
+    1: [['rush', -5, 0.32]],
+  },
 }
 const tideHits = {
   0: [['drop', 7, 0.23], ['chime', 7, 0.18, 0.035]],
@@ -805,8 +920,9 @@ export class Sound {
 
   event(e, me, units) {
     if (!this.ctx || !this.sfx || document.hidden || !me || this.mode !== 'game') return
-    const mine = e.src === me.id
-    const onMe = e.target === me.id
+    // A recalled or broken puppet is already gone from this snapshot.
+    const mine = e.src === me.id || e.owner === me.id || (me.puppetId != null && e.src === me.puppetId)
+    const onMe = e.target === me.id || (me.puppetId != null && e.target === me.puppetId)
     const friendly = e.team === me.team
 
     // The banner owns kill sounds so a burst of deaths never stacks voice lines.
@@ -833,8 +949,9 @@ export class Sound {
     // Both teams play north-up, so positive world X always pans right.
     const distant = !mine && !onMe
     if (distant && this.voices.size >= 22) return
-    const dx = e.x - me.x
-    const proximity = clamp(1 - Math.hypot(dx, e.y - me.y) / 21)
+    const listener = me.puppetId == null ? me : units.find(u => u.id === me.puppetId)
+    const dx = e.x - listener.x
+    const proximity = clamp(1 - Math.hypot(dx, e.y - listener.y) / 21)
     if (distant && !proximity) return
     const pan = min(0.8, max(-0.8, dx / 13))
     const vol = distant ? proximity * 0.48 : mine ? 1 : 0.8
@@ -843,33 +960,73 @@ export class Sound {
 
     switch (e.kind) {
       case 'shot':
-        this.voice('bow', -6, vol * 0.41, now, pan)
-        this.voice('rush', 6, vol * 0.22, now, pan)
+        this.voice('flare', 0, vol * 0.45, now, pan)
+        this.voice('rush', 11, vol * 0.19, now, pan)
         break
-      case 'burst':
-      case 'sun':
-        if (this.gate('lamp', 0.1)) {
-          this.voice('crash', e.kind === 'sun' ? -6 : 6, vol * 0.45, now, pan)
-          this.voice('drum', 3, vol * 0.34, now, pan)
+      case 'lampHit':
+        if (e.hp) this.voice('brass', e.hp === 1 ? 9 : 4, vol * 0.26, now, pan)
+        else {
+          this.voice('blade', 8, vol * 0.23, now, pan)
+          this.voice('wick', 7, vol * 0.23, now, pan)
+          this.voice('wood', -12, vol * 0.19, now + 0.044, pan)
         }
         break
+      case 'burst':
+        // Parallel branches share a pulse. Each successive link rings higher.
+        if (this.gate(mine ? 'myBurst' : 'otherBurst', 0.09)) {
+          const step = min(3, e.hop)
+          this.voice('cinder', -step, vol * 0.54, now, pan)
+          this.voice('brass', 3 + 2 * step, vol * 0.18, now + 0.048, pan)
+          this.voice('wick', -4 + step, vol * 0.33, now + 0.035, pan)
+        }
+        break
+      case 'sun':
+        this.voice('cinder', -4, vol * 0.41, now, pan)
+        this.voice('crash', -6, vol * 0.32, now + 0.022, pan)
+        break
       case 'rain':
-        if (this.gate('rain', 0.45)) {
-          for (let i = 0; i < 3; i++) this.voice('drum', 6 - i * 2, vol * 0.21, now + i * 0.25, pan)
+        if (this.gate(mine ? 'myRain' : 'otherRain', 0.45)) {
+          for (let i = 0; i < 3; i++) {
+            const at = now + i * 0.25
+            if (i) this.voice('rush', 7 - i * 3, vol * 0.17, at - 0.14, pan)
+            this.voice('cinder', 9 - i * 3, vol * (i === 2 ? 0.29 : 0.22), at, pan)
+          }
         }
         break
       case 'burn':
-        this.voice('blade', -8, vol * 0.26, now, pan)
+        this.voice('wick', -3, vol * 0.43, now, pan)
         break
       case 'tideHit':
         this.cue(e.skill === 0 && e.second ? tideLanding : tideHits[e.skill], vol, pan)
         break
+      case 'weave':
+        if (this.gate('weave' + e.src, 0.1)) this.voice('chime', 12, vol * 0.18, now, pan)
+        break
+      case 'kiteShard':
+        // The remaining swallows can all take flight on the same frame.
+        if (this.gate('kiteShard' + e.src, 0.09)) {
+          this.voice('rush', 12, vol * 0.21, now, pan)
+          this.voice('paper', 12, vol * 0.12, now + 0.055, (e.tx - listener.x) / 13)
+        }
+        break
+      case 'mask':
+        this.voice('thread', 4, vol * 0.26, now, pan)
+        this.voice('prism', 9, vol * 0.29, now + 0.07, pan)
+        break
+      case 'knot':
+        this.voice('thread', [0, 4, 7][e.beat], vol * 0.33, now, pan)
+        break
+      case 'breakPuppet':
+        this.voice('wood', -12, vol * 0.44, now, pan)
+        this.voice('blade', 12, vol * 0.31, now + 0.025, pan)
+        this.voice('thread', -10, vol * 0.42, now + 0.075, pan)
+        break
       case 'cast': {
         if (distant && !this.gate('otherCast', 0.085)) return
-        if (e.spell === 'heal' && !distant) this.gate('heal', 0.62)
-        const targetPan = min(0.8, max(-0.8, ((e.tx ?? e.x) - me.x) / 13))
-        const cue = e.spell ? summoners[e.spell] : !e.second ? skills[e.type][e.skill]
-          : e.type === 7 ? starReturn : tideRecasts[e.skill]
+        if ((e.spell === 'heal' && !distant) || (mine && e.type === 5 && e.skill === 3)) this.gate('heal', 0.62)
+        const targetPan = min(0.8, max(-0.8, ((e.tx ?? e.x) - listener.x) / 13))
+        const cue = e.spell ? summoners[e.spell] : e.second ? recasts[e.type][e.skill] :
+          e.type === 9 && e.puppet ? puppetCue(e) : skills[e.type][e.skill]
         this.cue(cue, vol, pan, 0, targetPan)
         break
       }
@@ -878,7 +1035,8 @@ export class Sound {
         const source = units.find((unit) => unit.id === e.src)
         if (source?.kind === 'hero') {
           if (distant && !this.gate('otherAttack', 0.09)) return
-          this.cue(basics[e.type], vol, pan, random() * 0.85)
+          if (e.type === 9 && !e.flight) this.voice('wood', -6 + random(), vol * 0.32, now, pan)
+          else this.cue(basics[e.type], vol, pan, random() * 0.85)
           if (e.empowered) this.voice('prism', -5, vol * 0.29, now, pan)
         } else if (source?.kind === 'tower' || source?.kind === 'core') {
           this.cue(
@@ -896,9 +1054,19 @@ export class Sound {
         break
       }
       case 'damage': {
+        if (e.type === 5 && e.skill === 0) {
+          this.voice('thump', -2, vol * (e.value > 200 ? 0.41 : 0.34), now, pan)
+          this.voice('wick', 7, vol * 0.31, now, pan)
+          break
+        }
+        if (e.type === 5 && e.skill === -1) {
+          if (!distant && this.gate('ember', 0.2)) this.voice('wick', 12 + random() * 2, vol * 0.085, now, pan)
+          break
+        }
         if (!this.gate(onMe ? 'hurt' : mine ? 'dealt' : 'hit', distant ? 0.11 : 0.063)) return
         const heavy = e.value > 200
-        this.voice('hit', (onMe ? -5 : 1) + random() * 2, vol * (heavy ? 0.38 : 0.25), now, pan)
+        const area = e.type === 5 && (e.skill === 1 || e.skill === 2)
+        this.voice('hit', (onMe ? -5 : 1) + random() * 2, vol * (area && !onMe ? 0.15 : heavy ? 0.38 : 0.25), now, pan)
         if (onMe && heavy) this.voice('drum', -1, 0.31, now, 0)
         break
       }

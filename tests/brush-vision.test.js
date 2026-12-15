@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
@@ -76,7 +77,8 @@ test('a shot released in the open still lands in brush without disclosing its ne
     const shot = launch(sim, archer, enemy)
     Object.assign(enemy, inside)
     for (let i = 0; i < shot.flight * 20; i++) sim.tick()
-    assert.equal(enemy.hp, Math.max(0, hp - archer.atk))
+    const damage = Math.round(archer.atk * 100 / (100 + enemy.armor))
+    assert.equal(enemy.hp, Math.max(0, hp - damage))
     const snap = sim.snapshot(0)
     assert.equal(snap.units[enemy.id].hidden, true)
     assert.ok(!snap.events.some((e) => e.kind === 'damage' || e.kind === 'death'))

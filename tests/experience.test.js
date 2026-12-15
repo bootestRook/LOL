@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
@@ -9,7 +10,7 @@ function match() {
 const place = (h, x = 60) => Object.assign(h, { x, y: 60 })
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, `${a} != ${b}`)
 function farm(sim, type, source = sim.cores[0], level = 1) {
-  const m = sim.add({ kind: 'minion', type, team: 1, hp: 1, level, x: 60, y: 60 })
+  const m = sim.add({ kind: 'minion', type, team: 1, hp: 1, level, gold: 20, x: 60, y: 60 })
   sim.damage(source, m, 1)
 }
 
@@ -20,7 +21,7 @@ test('no ambient XP or structure XP, exact level thresholds, skill points and ov
   assert.equal(h.gold, 590)
   const tower = s.structures.find((u) => u.team === 1)
   tower.locked = false
-  s.damage(h, tower, tower.hp)
+  s.damage(h, tower, tower.hp, true)
   assert.deepEqual([h.level, h.xp, h.nextXp], [1, 0, 280])
   s.gainXp(h, 2399)
   assert.deepEqual([h.level, h.xp, h.nextXp], [5, 679, 680])
@@ -91,7 +92,7 @@ test('minion comeback XP depends on the opposing wave level at spawn and the rec
   const m = s.units.find((u) => u.hp && u.kind === 'minion' && u.team === 1)
   assert.equal(m.level, 6)
   for (const enemy of s.heroes.slice(5)) s.gainXp(enemy, 780)
-  s.damage(h, place(m), m.hp)
+  s.damage(h, place(m), m.hp, true)
   close(h.xp, 62 + 62 * (1 + (5 - 62 / 280) * 0.4))
 })
 
@@ -101,10 +102,10 @@ test('champion XP includes distant participants and nearby bystanders without gr
   place(victim)
   place(nearby, 72.8)
   place(far, 72.81)
-  s.damage(s.cores[1], place(recent), recent.hp)
+  s.damage(s.cores[1], place(recent), recent.hp, true)
   s.damage(assist, victim, 1)
-  s.damage(s.cores[1], assist, assist.hp)
-  s.damage(killer, victim, victim.hp)
+  s.damage(s.cores[1], assist, assist.hp, true)
+  s.damage(killer, victim, victim.hp, true)
   for (const h of [killer, assist, nearby, recent]) close(h.xp, 42 * 0.666 / 4)
   assert.deepEqual([killer.k, assist.a, nearby.a, far.xp, recent.a], [1, 1, 0, 0, 0])
 })
@@ -112,12 +113,12 @@ test('champion XP includes distant participants and nearby bystanders without gr
 test('executions by structures grant local XP, neutral executions and old deaths do not', () => {
   const s = match()
   const [h, dead, , , , victim, other] = s.heroes
-  s.damage(s.cores[1], place(dead), dead.hp)
+  s.damage(s.cores[1], place(dead), dead.hp, true)
   s.time = 10.05
   place(h)
-  s.damage(s.units.find((u) => u.kind === 'monster'), place(other), other.hp)
+  s.damage(s.units.find((u) => u.kind === 'monster'), place(other), other.hp, true)
   assert.equal(h.xp, 0)
-  s.damage(s.cores[0], place(victim), victim.hp)
+  s.damage(s.cores[0], place(victim), victim.hp, true)
   assert.deepEqual([h.xp, dead.xp, h.k], [42, 0, 0])
 })
 
@@ -125,10 +126,10 @@ test('champion kill XP accounts for fractional levels beyond the first level of 
   const s = match()
   const [h, ahead, , , , victim, other] = s.heroes
   s.gainXp(victim, 660 + 240)
-  s.damage(h, victim, victim.hp)
+  s.damage(h, victim, victim.hp, true)
   close(h.xp, 144 * 1.3)
   s.gainXp(ahead, 2400)
-  s.damage(ahead, other, other.hp)
+  s.damage(ahead, other, other.hp, true)
   close(ahead.xp, 42 * 0.4)
 })
 
@@ -139,14 +140,14 @@ test('only the ordinary camp killer earns XP, with jungle breakpoints on camps o
   for (const type of ['blue', 'small', 'small', 'red', 'small', 'small']) {
     const m = s.units.find((u) => u.hp && u.type === type)
     Object.assign(ally, { x: m.x, y: m.y })
-    s.damage(jungle, m, m.hp)
+    s.damage(jungle, m, m.hp, true)
     levels.push(jungle.level)
   }
   assert.deepEqual(levels, [2, 2, 3, 3, 3, 4])
   assert.equal(ally.xp, 0)
   smite.spells = [0, 6]
   const blue = s.units.find((u) => u.hp && u.type === 'blue')
-  s.damage(smite, blue, blue.hp)
+  s.damage(smite, blue, blue.hp, true)
   assert.equal(smite.level, 2)
 })
 
@@ -155,7 +156,7 @@ test('a boosted clear reduces only the jungler’s lane XP until behind or minut
     const s = match()
     const [ally, jungle] = s.heroes
     const blue = s.units.find(u => u.type === 'blue')
-    s.damage(jungle, blue, blue.hp)
+    s.damage(jungle, blue, blue.hp, true)
     if (behind) for (const h of s.heroes) if (h !== jungle) s.gainXp(h, 2400)
     s.time = time
     place(ally)
@@ -176,7 +177,7 @@ test('dragon splits locally and titan grants team XP while both buffs remain tea
   for (const kind of ['dragon', 'titan']) {
     s.spawnMonster({ x: 60, y: 60, kind })
     const m = s.units.at(-1)
-    s.damage(h, m, m.hp)
+    s.damage(h, m, m.hp, true)
     assert.ok(distant.buffs[kind])
   }
   assert.deepEqual([h.xp, ally.xp, dead.xp, distant.xp], [220, 220, 140, 140])

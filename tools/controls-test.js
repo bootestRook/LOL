@@ -1,17 +1,14 @@
 // Run against a fresh build. Measure the projected screen centre via outgoing map signals.
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright'
 import { createGameServer } from '../server/index.js'
 import { startSolo } from './draft-test.js'
 
 const output = 'work/controls-qa'
 await mkdir(output, { recursive: true })
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser({ virtual: true })
 const server = createGameServer()
 try {
   server.listen(0, '127.0.0.1')
@@ -88,27 +85,46 @@ try {
     document.pointerLockElement === document.querySelector('#match') && document.fullscreenElement &&
     !document.querySelector('#matchPointer').hidden)
   async function unlock() {
-    await keyboard.down('Escape')
-    await keyboard.down('Escape') // OS key repeat must not count as a second press.
-    await keyboard.up('Escape')
-    assert.equal(await page.evaluate(() => !!document.pointerLockElement), true)
-    await keyboard.press('Escape')
-    await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement)
+    await keyboard.press('F8')
+    await page.waitForFunction(() => !document.pointerLockElement && !document.fullscreenElement &&
+      document.querySelector('#matchPointer').hidden)
     assert.equal(await page.isVisible('#modal'), false)
   }
   await locked()
   await mouse.move(600, 300)
   await keyboard.press('KeyA')
-  await page.waitForSelector('#matchPointer.hostile')
+  await page.waitForSelector('#matchPointer.attack-aim')
+  await checkPointer(600, 300, 16, 16)
+  await keyboard.press('Escape')
+  await page.waitForSelector('#field.attack-aim', { state: 'hidden' })
+  assert.equal(await page.isVisible('#modal'), false)
+  await locked()
+  await keyboard.down('Escape')
+  await page.waitForSelector('#modal [data-action=exit]')
+  await keyboard.down('Escape') // OS key repeat must leave settings open.
+  await keyboard.up('Escape')
+  assert.equal(await page.isVisible('#modal [data-action=exit]'), true)
+  await locked()
+  await keyboard.press('Escape')
+  assert.equal(await page.isVisible('#modal'), false)
+  await keyboard.press('Escape')
+  await keyboard.press('Escape')
+  await frames()
+  assert.equal(await page.isVisible('#modal'), false)
+  await locked()
   await unlock()
-  await page.waitForSelector('#field.hostile', { state: 'hidden' })
+  await keyboard.press('KeyX')
+  assert.match(await page.locator('#field').evaluate(el => getComputedStyle(el).cursor), /\) 16 16,/)
+  await keyboard.press('Escape')
+  assert.equal(await page.isVisible('#modal'), false)
+  assert.equal(await page.locator('#field.attack-aim').count(), 0)
   await mouse.move(640, 360)
   await keyboard.press('F8')
   await locked()
   await mouse.move(920, 250)
-  async function checkPointer(x, y) {
+  async function checkPointer(x, y, hotX = 4, hotY = 3) {
     const pointer = await page.locator('#matchPointer').boundingBox()
-    assert.ok(Math.abs(pointer.x + 4 - x) < 2 && Math.abs(pointer.y + 3 - y) < 2,
+    assert.ok(Math.abs(pointer.x + hotX - x) < 2 && Math.abs(pointer.y + hotY - y) < 2,
       'Unexpected cursor position ' + JSON.stringify(pointer))
   }
   await checkPointer(920, 250)
@@ -116,12 +132,12 @@ try {
   await frames(100)
   await checkPointer(640, 360)
   await checkBottomEdge(640)
-  await mouse.move(1400, 800)
+  await mouse.move(1279, 719)
   await checkPointer(1279, 719)
-  await mouse.move(1390, 780)
+  await mouse.move(1269, 699)
   await checkPointer(1269, 699)
   await unlock()
-  console.log('Mouse lock, A cursor, double Escape, F8 and edge reversal OK.')
+  console.log('Attack cursors, Escape cancellation and settings, F8 fullscreen toggle and edge reversal OK.')
   await page.click('[data-learn="3"]')
   await page.waitForSelector('[data-skill="3"]:not(.untrained)')
   await pressed('#cameraLock', false)

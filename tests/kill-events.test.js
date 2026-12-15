@@ -1,3 +1,4 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
@@ -5,7 +6,7 @@ import { Simulation } from '../server/simulation.js'
 const match = () => new Simulation(Array.from({ length: 10 }, (_, i) => ({ hero: i % 5, bot: false })))
 
 function kill(sim, source, target) {
-  assert.ok(sim.damage(source, target, target.hp) > 0)
+  assert.ok(sim.damage(source, target, target.hp, true) > 0)
   const e = sim.events.at(-1)
   assert.equal(e.kind, 'kill')
   return e

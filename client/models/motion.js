@@ -1,6 +1,6 @@
 import { MathUtils, Vector3 } from 'three'
 import { makeRig } from './rig.js'
-import { poses } from './poses.js'
+import { marionette, poses } from './poses.js'
 
 const { clamp, damp, lerp, smoothstep: ease } = MathUtils
 const tau = Math.PI * 2
@@ -26,6 +26,18 @@ export function actionProgress(motion, time, unit, running) {
   if (unit.type === 6 && motion.skill === 0 && motion.second)
     return unit.dashing ? contact * p * (2 - p) : 1
   return p
+}
+
+// E is already on the ground when its recovery starts. Q holds the palm
+// steady through release, then snaps back. W opens out from the heal frame.
+function lanternPhase(skill, t) {
+  if (skill === 1) return Math.min(1, t / contact)
+  if (skill === 0) {
+    if (t < contact) return Math.min(contact, t * 1.6)
+    return Math.min(1, contact + (t - contact) * 2)
+  }
+  if (skill === 3 && t > contact) return Math.min(1, contact + (t - contact) * 1.5)
+  return t
 }
 
 // A lunge rolls onto the rear toe. Kicks first lift the knee, then extend.
@@ -125,7 +137,7 @@ function step(side, phase, stride, flight, hover, type, strike, t, reach, blend)
   }
   if (strike) pitch = strikeStep(side, pitch, strike, t, reach)
   let hook = strike === 'round' && sign < 0 ? ease(t, .1, .33) * (1 - ease(t, .53, .92)) : 0
-  if (type === 6) {
+  if (side.exitFoot) {
     // When a move order cuts a swing short, bring the foot down with
     // the torso instead of snapping from a raised knee to a running step.
     if (blend < 1) {
@@ -142,7 +154,7 @@ function step(side, phase, stride, flight, hover, type, strike, t, reach, blend)
   toes.relative(-arc * Math.max(.28 - swing, 0) * 2)
 }
 
-function blendPose(profile, action, frame, progress, skill, run, drive, breath, recall, stun, basic) {
+function blendPose(profile, action, frame, progress, skill, run, drive, breath, recall, stun, basic, offhand) {
   // A chained cut starts at the previous cut's follow-through. Extend
   // the grip through each contact, then draw it back for the next one.
   const chain = action?.length > 3
@@ -159,7 +171,9 @@ function blendPose(profile, action, frame, progress, skill, run, drive, breath, 
     let v = lerp(profile.idle[i], profile.run[i], run)
     if (action && weight) {
       const a = lerp(action[from][i], action[from + 1][i], strike)
-      v = lerp(v, lerp(a, action[2][i], follow), weight)
+      // Leave the blade trailing in a sprint during a left-hand cast.
+      const pose = lerp(a, action[2][i], follow)
+      v = lerp(v, offhand && i >= 7 ? lerp(pose, profile.run[i], run) : pose, weight)
     }
     frame[i] = v
   }
@@ -196,10 +210,10 @@ function drapery(rig, t, run, swing, force, wind, turn, delayed, breath, cape) {
   }
 }
 
-export function animate(model, relic, type, team) {
+export function animate(model, relic, type, team, puppet = false) {
   const rig = makeRig(model)
   const { hips, spine, chest, neck, head, sides } = rig
-  const profile = poses[type]
+  const profile = puppet ? marionette : poses[type]
   const frame = new Float32Array(profile.idle.length)
   const exit = frame.slice()
   const phase = 1.29 * type + 2.31 * team
@@ -208,20 +222,21 @@ export function animate(model, relic, type, team) {
   const lead = sides[type === 4 ? 1 : 0]
   for (const side of sides) side.stance = (type === 4 ? -.138 : .169) * side.sign
   const planted = lead.leg.end.rest.z + lead.stance
-  const exitHip = fighter && new Vector3()
-  if (fighter) for (const side of sides) {
+  const exitHip = (fighter || type === 5) && new Vector3()
+  if (exitHip) for (const side of sides) {
     side.exitFoot = new Vector3()
     side.exitPole = new Vector3()
   }
   const blade = type === 0 || type === 5 || type === 7
-  const holder = blade || type === 4 ? 1 : 0
+  const holder = blade || type === 4 || type === 8 || type === 9 ? 1 : 0
   let run = 0, cycle = 0, wind = 0, delayed = 0
   let recall = 0, stun = 0
   let progress = 1, lastSkill, blend = 1, previousSpin = 0
   let nextKick = false, frontKick = false, reach = 1, pushOff = 0, lastTarget
+  let heatedCut = false
   return (time, dt, state) => {
     const { moving, skill, hit, unit } = state
-    let t = state.attack
+    let t = type === 5 ? lanternPhase(skill, state.attack) : state.attack
     const clock = time + phase
     const breath = Math.sin(2.74 * clock)
     const sway = Math.sin(1.55 * clock)
@@ -257,8 +272,19 @@ export function animate(model, relic, type, team) {
       else if (t >= contact) nextKick = !frontKick
     }
     let strike
-    if (type === 7 && skill === 3 && t < 1) strike = 'orbit'
+    if (type === 5 && skill === -1 && t < 1) {
+      // The hit spends the burn. Finish the step selected during windup
+      // even though the cooldown has started by the next snapshot.
+      if (t < contact || progress === 1 || lastSkill !== -1) heatedCut = !unit?.burnCd
+      if (heatedCut) strike = 'lunge'
+    }
+    if ((type === 7 || type === 8) && skill === 3 && t < 1) strike = 'orbit'
     if (type === 7 && !state.second && (skill === 0 || skill === 2) && t < 1) strike = 'lunge'
+    if (type === 8 && (skill === 0 || skill === 1 || (skill === 2 && state.second)) && t < 1) strike = 'lunge'
+    if (puppet && t < 1) {
+      if (skill === -1 || skill === 2) strike = 'lunge'
+      if (skill === 1) strike = state.second ? 'slam' : 'orbit'
+    }
     if (fighter && t < 1) {
       if (skill === 2) strike = 'round'
       if (skill === 0 && state.second) strike = 'flying'
@@ -274,9 +300,9 @@ export function animate(model, relic, type, team) {
       // Crossfade from the actual pose on a combo or a cancelled swing,
       // including a direct transition back to running.
       exit.set(frame)
-      if (fighter) {
+      if (exitHip) {
         // Always interpolate from the interrupted pose. Reusing the previous
-        // render here collapses the same 80 ms transition at high refresh rates.
+        // render here collapses the transition at high refresh rates.
         exitHip.subVectors(hips.position, hips.rest)
         for (const side of sides) {
           side.exitFoot.copy(side.leg.end.position)
@@ -293,7 +319,8 @@ export function animate(model, relic, type, team) {
     lastSkill = skill
     const action = strike === 'front' ? profile.kick
       : state.second ? profile.recasts[skill] : profile.actions[skill + 1]
-    const weight = blendPose(profile, action, frame, t, skill, run, drive, breath, recall, stun, basic)
+    const offhand = type === 5 && (skill === 0 || skill === 1)
+    const weight = blendPose(profile, action, frame, t, skill, run, drive, breath, recall, stun, basic, offhand)
     const thrust = basic ? ease(t, .145, .37) * (1 - ease(t, .46, .795)) : 0
     if (strike === 'cross') frame[9] -= .28 * (1 - reach) * thrust
     blend = Math.min(1, blend + dt / (fighter ? .08 : .06))
@@ -317,7 +344,7 @@ export function animate(model, relic, type, team) {
     const advance = basic ? (.096 + reach * (frontKick ? .34 : .48) + pushOff) * thrust - .078 * weight
       : strike === 'lunge' ? .19 * plant : .052 * weight
     const height = float + rise + .48 * airborne + breath * .009 - drop
-    if (fighter && fade < 1) {
+    if (exitHip && fade < 1) {
       hips.translate(lerp(exitHip.x, transfer, fade), lerp(exitHip.y, height, fade), lerp(exitHip.z, advance, fade))
     } else hips.translate(transfer, height, advance)
     hips.absolute(.16 * pitch, hipYaw, -.043 * swing)
@@ -333,7 +360,7 @@ export function animate(model, relic, type, team) {
       : strike === 'orbit' ? ease(t, .055, .933) * tau
       : strike === 'round' ? ease(t, .146, .84) * tau : 0
     model.parent.rotation.y = lerp(previousSpin, spin, fade)
-    if (fighter || type === 7) {
+    if (fighter || type === 7 || type === 8 || puppet) {
       // Pivot around the supporting ankle through the kick or circular cut.
       const anchor = sides[0].leg.end.rest
       pivot.set(anchor.x + (fighter ? .079 : .025), 0, anchor.z + .169)
@@ -345,7 +372,7 @@ export function animate(model, relic, type, team) {
     drapery(rig, clock, run, swing, weight, wind, turn, delayed, breath, cape)
     const firing = type === 1 && (skill === -1 || skill === 0 || skill === 2)
     const draw = firing ? ease(t, .017, .211) * (1 - ease(t, .316, .408)) : 0
-    if (!fighter) {
+    if (!fighter && !puppet) {
       relic.root.rotation.set(frame[10] + .038 * breath, frame[11] + .044 * sway,
         frame[12] + .051 * drive, 'YXZ')
       relic.update(time, dt, { ...state, draw })
@@ -388,10 +415,14 @@ export function animate(model, relic, type, team) {
         arm.end.relative(i ? .33 : -.61, i ? -.41 : 1.04, i ? -.15 : .21)
         arm.grip.pivot()
       }
-      if (!mage && !fighter && i === holder) {
+      if (type === 9) {
+        // Curl the wrist so the strings descend from the fingertips.
+        arm.end.relative(puppet ? .55 : i ? .66 : .09, i ? -.33 : .62, sign * .19)
+        arm.grip.pivot()
+      } else if (!mage && !fighter && i === holder) {
         if (blade) axis.set(0, 0, 1)
         else axis.set(0, 1, 0)
-        arm.hold(axis.applyQuaternion(relic.root.quaternion), blade ? run * (1 - weight) : 0)
+        arm.hold(axis.applyQuaternion(relic.root.quaternion), offhand ? run : blade ? run * (1 - weight) : 0)
       }
       if (side.sleeve) {
         // The cuff moves with the wrist. Let the silk below it hang free
@@ -403,7 +434,7 @@ export function animate(model, relic, type, team) {
       }
     }
     if (fighter) relic.update(time, dt, state, sides)
-    else relic.root.position.copy(sides[holder].arm.grip.position)
+    else if (!puppet) relic.root.position.copy(sides[holder].arm.grip.position)
     if (mage) {
       relic.root.position.y += .37 + .062 * Math.sin(clock * 4.53)
       relic.root.position.x += .187 + .035 * breath

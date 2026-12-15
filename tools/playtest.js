@@ -1,5 +1,5 @@
-// Browser regression test. Run after npm run build with npx playwright install chromium.
-import { chromium } from 'playwright'
+// Browser regression test. Run after npm run build in the isolated environment.
+import { launchBrowser } from './testing/browser.js'
 import { WebSocket } from 'ws'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
@@ -23,11 +23,8 @@ const server = createGameServer()
 server.listen(0, '0.0.0.0')
 await once(server, 'listening')
 const url = 'http://127.0.0.1:' + server.address().port
-const browser = await chromium.launch({
-  headless: true,
-  executablePath: process.env.CHROME_PATH,
+const browser = await launchBrowser({
   args: [
-    '--enable-unsafe-swiftshader',
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
@@ -71,14 +68,7 @@ async function client(touch = false) {
     }
   })
   data.shot = async (label) => page.screenshot({ path: output + '/' + label + '.jpg', quality: 94 })
-  data.click = async (s) => {
-    const element = page.locator(s)
-    if (!await page.evaluate(() => !!document.pointerLockElement)) return element.click()
-    // Playwright's locator checks use frozen OS coordinates during pointer lock.
-    await element.scrollIntoViewIfNeeded()
-    const r = await element.boundingBox()
-    await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2)
-  }
+  data.click = (s) => page.locator(s).click()
   data.me = () => data.state.units.find((u) => u.id === data.room.id)
   data.cast = (skill) =>
     data.events.find((e) => e.kind === 'cast' && e.src === data.room.id && e.skill === skill)
@@ -113,16 +103,16 @@ async function desktop(a) {
   await page.waitForSelector('.yp-board', { state: 'hidden' })
 
   await keyboard.press('KeyP')
-  await a.click('[data-item="0"]')
+  await a.click('.ys-quick [data-item="1001"]')
   await a.click('[data-op=buy]')
-  await until(() => a.me().items.includes(0))
-  await a.click('.yp-bag [data-gear="0"]')
-  assert.match(await page.locator('[data-op=sell]').textContent(), /245/)
+  await until(() => a.me().items.includes(1001))
+  await a.click('.yp-bag [data-gear="1001"]')
+  assert.match(await page.locator('[data-op=sell]').textContent(), /210/)
   await a.shot('shop')
   await a.click('[data-op=sell]')
-  await until(() => !a.me().items.includes(0))
+  await until(() => !a.me().items.includes(1001))
   await a.click('[data-op=auto]')
-  await until(() => a.me().auto && a.me().items.includes(0))
+  await until(() => a.me().auto && a.me().items.includes(1001))
   await keyboard.press('KeyP')
   await page.waitForSelector('.yp-shop', { state: 'hidden' })
   await a.click('[data-signal=group]')
@@ -210,7 +200,7 @@ async function desktop(a) {
   await until(() => a.cast(5) && a.me().cd[4] > 0 && a.me().cd[5] > 0)
   await until(() => !a.me().canShop)
   await a.click('#shop')
-  await a.click('.yp-bag [data-gear="0"]')
+  await a.click('.yp-bag [data-gear="1001"]')
   assert.equal(await page.locator('[data-op=sell]').isDisabled(), true)
   await a.click('[data-op=close]')
   await keyboard.press('KeyB')

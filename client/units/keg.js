@@ -1,4 +1,5 @@
 import { brass, gleam, gold, ink, light, rig, teams } from './mesh.js'
+import { kegFuse } from '../../shared/data.js'
 
 const ember = light(0xff5a18, 1.65)
 const paper = light(0xffb439, 1.55)
@@ -40,13 +41,19 @@ export function keg(team) {
     const body = part('焰灯', s => lantern(s, teams[team]))
     const wick = part('灯芯', flame, body)
     wick.position.y = 1.1
-    return (t, dt, { unit }) => {
-      body.position.y = .033 * Math.sin(t * 3.4)
+    return (t, dt, { unit, combatTime, hit }) => {
+      const arrival = Math.max(0, 1 - (combatTime-unit.born)/.2)
+      const fuse = unit.lit ? Math.min(1, (combatTime-unit.lit.at)/kegFuse) : 0
+      const bounce = Math.sin(arrival*6.28) * arrival
+      body.position.y = .023*Math.sin(t*3.4) + .32*arrival**4
       body.rotation.y = .16 * Math.sin(t * 1.7)
+      body.rotation.z = Math.sin(hit*6.28)*hit*.38 + fuse*.063*Math.sin(combatTime*58)
+      const width = 1 - bounce*.14 + .16*fuse
+      body.scale.set(width, 1 + bounce*.2 + .11*fuse, width)
       const ready = unit.hp === 1
-      const size = ready ? 1.16 : .58
+      const size = unit.lit ? 1.6 : ready ? 1.16 : .58
       wick.rotation.y = t * (ready ? 5 : 2)
-      wick.scale.set(size, (ready ? .92 : .46) + .06 * Math.sin(t * 17), size)
+      wick.scale.set(size, size*.79 + .06 * Math.sin(t * 17), size)
     }
   })
 }

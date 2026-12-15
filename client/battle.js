@@ -1,4 +1,5 @@
 import { createWorld } from './world.js'
+import { controlledHero } from './player-motion.js'
 import { asset } from './assets.js'
 import { createControls } from './controls.js'
 import { createMatchPointer } from './match-pointer.js'
@@ -27,7 +28,8 @@ export function createBattle(
   const $ = (s) => root.querySelector(s)
   let state = initial,
     me = state.units.find((u) => u.id === id),
-    playerPosition = me
+    actor = controlledHero(state.units, id),
+    playerPosition = actor
   const { type, team } = me
   const def = heroes[type]
   root.innerHTML = layout
@@ -53,7 +55,7 @@ export function createBattle(
     if (packet.attack != null) order = packet
     send({ op: 'input', input: packet })
   }
-  const signal = (kind, x = me.x, y = me.y) => send({ op: 'signal', kind, x, y })
+  const signal = (kind, x = actor.x, y = actor.y) => send({ op: 'signal', kind, x, y })
   const panels = createPanels($('#panels'), {
     input,
     close: () => panel(null),
@@ -73,15 +75,23 @@ export function createBattle(
     refreshHud()
   }
   function refreshHud() {
-    hud.update(state, me, { selected, hover, locked: settings.locked, watchId, ping: getPing() })
+    hud.update(state, me, { actor, selected, hover, locked: settings.locked, watchId, ping: getPing() })
   }
   const hud = createHud(root, me, state, { panel, input, signal, watch, lock })
   const minimap = createMinimap($('#mini'), team)
+  // Revealed enemy lamps are attack targets, not ordinary world units.
+  const targets = units => state.wards.length ? units.concat(state.wards.filter(w => w.enemy)) : units
+  const pointer = createMatchPointer(root, $('#field'), settings, () => {
+    hud.closeMasks()
+    controls.resetGestures()
+  })
   const controls = createControls(root, {
     input,
     panel,
     signal,
     lock,
+    toggleInfo: hud.toggleInfo,
+    maskKey: hud.maskKey,
     toast,
     peek(p) {
       peek = p
@@ -93,11 +103,12 @@ export function createBattle(
     world: world.world,
     project: world.project,
     miniWorld: minimap.toWorld,
-    getMe: () => me,
+    getMe: () => actor,
+    getBody: () => me,
     gameTime: () => state.time,
-    getUnits: () => state.units,
-    getWards: () => state.wards,
-    displayed: world.displayed,
+    getUnits: () => targets(state.units),
+    getWards: () => state.wards.filter(w => !w.enemy && !w.trace && !w.far),
+    displayed: () => targets(world.displayed()),
     playerPosition: () => playerPosition,
     blocked: () => !!mode || ended,
     select(id) {
@@ -107,6 +118,7 @@ export function createBattle(
     hover(id) {
       hover = id
     },
+    drawPointer: pointer.draw,
     center(held) {
       if (held) watchId = null
       world.center(held, playerPosition)
@@ -114,13 +126,13 @@ export function createBattle(
     settings,
     saveSettings,
   })
-  const pointer = createMatchPointer(root, $('#field'), settings, () => {
-    if (mode) panel(null)
-    controls.resetGestures()
-  })
   function panel(next) {
     if (ended && next !== 'results') return
-    if (next) controls.resetGestures()
+    if (next) {
+      hud.closeMasks()
+      hud.hideTip()
+      controls.resetGestures()
+    }
     if (mode === 'settings' || mode === 'details') closeModal()
     mode = next
     if (!mode) {
@@ -152,9 +164,10 @@ export function createBattle(
     $('#field').classList.toggle('dead', !me.hp)
     let msg = ''
     if (!me.hp) msg = '复活倒计时　' + Math.ceil(me.respawn)
-    else if (me.airborne) msg = '击飞　' + me.airborne.toFixed(1)
-    else if (me.stun) msg = '眩晕　' + me.stun.toFixed(1)
-    else if (me.root) msg = '定身　' + me.root.toFixed(1)
+    else if (me.backlash) msg = '木偶损毁　' + me.backlash.toFixed(1)
+    else if (actor.airborne) msg = '击飞　' + actor.airborne.toFixed(1)
+    else if (actor.stun) msg = '眩晕　' + actor.stun.toFixed(1)
+    else if (actor.root) msg = '定身　' + actor.root.toFixed(1)
     else if (me.recall) msg = '正在回城　' + me.recall.toFixed(1)
     const status = $('#statusBox')
     status.hidden = !msg
@@ -167,6 +180,14 @@ export function createBattle(
     if (state.time < firstWaveAt && next.time >= firstWaveAt) banner('全军出击')
     state = next
     me = state.units.find((u) => u.id === id)
+    const previousActor = actor
+    actor = controlledHero(state.units, id)
+    if (actor.id !== previousActor.id || actor.type !== previousActor.type) {
+      playerPosition = actor
+      order = { x: 0, y: 0, attack: false }
+      controls.switchActor()
+      hud.closeMasks()
+    }
     if (me.level > prev.level) {
       sound.play(me.level === 6 ? 'ultimate' : 'level')
       if (me.level === 6) banner((me.ranks[2] ? '已学习终极技能　' : '可学习终极技能　') + def.skills[2].name)
@@ -181,7 +202,7 @@ export function createBattle(
     for (const e of state.events) {
       if (e.kind === 'recall' && e.src === id) world.home(me)
       sound.event(e, me, state.units)
-      if (e.kind === 'tideHit' && e.src === id && e.skill === 0 && e.second) controls.landStrike(e.target)
+      if (e.kind === 'tideHit' && e.src === actor.id && e.skill === 0 && e.second) controls.landStrike(e.target)
     }
     if (state.winner === null) announcements.receive(state)
     updateUI()
@@ -216,7 +237,6 @@ export function createBattle(
     const lookingAt = peek || state.units.find((u) => u.id === watchId)
     playerPosition = world.prepare(t, dt, lookingAt, pan, controls.touchAim(), order)
     if (!ended) controls.update()
-    pointer.draw()
     const aim = controls.aim()
     world.draw(
       t,
@@ -225,7 +245,7 @@ export function createBattle(
       playerPosition,
       aim,
       controls.clickMark(),
-      controls.attackTarget() ?? (order.attack || me.windup ? me.target : null),
+      controls.attackTarget() ?? (order.attack || actor.windup ? actor.target : null),
       selected,
       hover,
     )
@@ -259,8 +279,10 @@ export function createBattle(
   return {
     receive,
     signal: receiveSignal,
-    escape: pointer.escape,
-    cancel: controls.cancel,
+    cancel() {
+      hud.resetTips()
+      controls.cancel()
+    },
     resize,
     applySettings,
     dismissOptions() {

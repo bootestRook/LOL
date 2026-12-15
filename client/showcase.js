@@ -3,7 +3,7 @@ import { heroes, skillOrder, skillKeys } from '../shared/data.js'
 import { createHero, loadHero } from './heroes.js'
 import { portrait } from './assets.js'
 import { addFaceDetail } from './models/face.js'
-import { head, icon, skillArt } from './ui.js'
+import { head, icon, skillArt, heroForms } from './ui.js'
 import './showcase.css'
 
 // A circular, etched inlay under the boots gives a scale reference as the player orbits.
@@ -84,9 +84,9 @@ const poses = ['待机', '奔跑', '普攻']
 const actions = skillOrder.slice(0, 4)
 const firstRecast = poses.length + actions.length
 
-function spellButtons(type, k, i) {
-  const skill = heroes[type].skills[k]
-  const first = `<button class="pose-spell" data-pose="${poses.length + i}" aria-label="${skill.name}"><img src="${skillArt(type, k)}" alt=""><b>${skillKeys[k]}</b></button>`
+function spellButtons(type, k, i, puppet) {
+  const skill = (puppet ? heroes[type].puppetSkills : heroes[type].skills)[k]
+  const first = `<button class="pose-spell" data-pose="${poses.length + i}" aria-label="${skill.name}"><img src="${skillArt(type, puppet ? k + 'b' : k)}" alt=""><b>${skillKeys[k]}</b></button>`
   if (!skill.recast) return first
   return first + `<button class="pose-spell pose-recast" data-pose="${firstRecast + i}" aria-label="${skill.recast.name}"><img src="${skillArt(type, k + 'b')}" alt=""><b>${skillKeys[k]}${type === 7 ? 3 : 2}</b></button>`
 }
@@ -101,7 +101,7 @@ export function openShowcase(modal, initial, { select, sound }) {
     <div class="show-art"></div><div class="show-glow"></div>
     <canvas aria-label="旋转查看模型"></canvas>
     <button class="show-back" data-action="close">${icon('back')}返回</button>
-    <div class="show-title"><div></div><h2></h2></div>
+    <div class="show-title"><div></div><h2></h2>${heroForms}</div>
     <nav class="show-roster">${heroes.map((h, i) => `<button aria-label="查看${h.name}" data-view="${i}"><img src="${head(i)}" alt=""></button>`).join('')}</nav>
     <div class="show-options"><button data-viewmode="zoom">近看</button><button data-viewmode="rotate">自转</button><button data-viewmode="reset">复位</button></div>
     <div class="show-motion"></div>
@@ -140,6 +140,7 @@ export function openShowcase(modal, initial, { select, sound }) {
   const events = new AbortController()
   const listen = (el, type, fn) => el.addEventListener(type, fn, { signal: events.signal })
   let type,
+    puppet = false,
     active = true,
     actor,
     pose = 0,
@@ -191,9 +192,11 @@ export function openShowcase(modal, initial, { select, sound }) {
     actor.dispose()
     actor = null
   }
-  async function choose(index) {
+  async function choose(index, asPuppet = false) {
     release()
     type = index
+    puppet = asPuppet
+    const current = () => active && index === type && puppet === asPuppet
     focus = zoom > 1.1 ? portraitFocus(type) : restingFocus(type)
     const def = heroes[type]
     root.style.setProperty('--accent', def.color)
@@ -201,31 +204,34 @@ export function openShowcase(modal, initial, { select, sound }) {
     $('.show-art').style.backgroundImage = `url("${portrait(type)}")`
     $('.show-title div').textContent = '英雄图鉴　/　' + def.role
     $('.show-title h2').textContent = def.name
+    $('.hero-forms').hidden = !def.puppetSkills
+    for (const b of root.querySelectorAll('[data-hero-form]'))
+      b.setAttribute('aria-pressed', (b.dataset.heroForm === 'puppet') === puppet)
     for (const b of root.querySelectorAll('[data-view]'))
       b.setAttribute('aria-pressed', +b.dataset.view === type)
     $('.show-motion').innerHTML =
       poses.map((label, i) => `<button data-pose="${i}">${label}</button>`).join('') +
-      actions.map((k, i) => spellButtons(type, k, i)).join('')
+      actions.map((k, i) => spellButtons(type, k, i, puppet)).join('')
     busy.hidden = false
     busy.textContent = '加载英雄模型'
     try {
       await loadHero(type)
-      if (!active || index !== type) return
-      const next = createHero(type)
+      if (!current()) return
+      const next = createHero(type, 0, puppet)
       try {
-        await addFaceDetail(next.root, type)
+        if (!puppet) await addFaceDetail(next.root, type)
       } catch (error) {
         next.dispose()
         throw error
       }
-      if (!active || index !== type) return next.dispose()
+      if (!current()) return next.dispose()
       release()
       actor = next
       scene.add(actor.root)
       perform(0)
       busy.hidden = true
     } catch (e) {
-      if (!active || index !== type) return
+      if (!current()) return
       console.error(e)
       busy.textContent = '加载失败，请点击头像重试'
     }
@@ -238,6 +244,7 @@ export function openShowcase(modal, initial, { select, sound }) {
       sound.play('select')
       choose(+data.view)
     }
+    if (data.heroForm && (data.heroForm === 'puppet') !== puppet) choose(type, !puppet)
     if (data.pose != null) perform(+data.pose)
     if (data.viewmode) mode(data.viewmode)
   })
@@ -245,7 +252,8 @@ export function openShowcase(modal, initial, { select, sound }) {
     if (e.repeat) return
     const i = actions.findIndex((k) => 'Key' + skillKeys[k] === e.code)
     if (i !== -1) {
-      const repeat = pose === poses.length + i && heroes[type].skills[actions[i]].recast
+      const skills = puppet ? heroes[type].puppetSkills : heroes[type].skills
+      const repeat = pose === poses.length + i && skills[actions[i]].recast
       perform((repeat ? firstRecast : poses.length) + i)
     }
     if (e.code === 'Space') {

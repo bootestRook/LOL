@@ -1,12 +1,12 @@
 import * as T from 'three'
-import { trinkets, ward } from '../shared/vision.js'
+import { trinkets, sweepRadius } from '../shared/vision.js'
 
 const amber = new T.Color(0xff8b49)
 const azure = new T.Color(0x47beff)
 
 // Keep the full detection boundary visible while a ripple radiates out.
-export function drawSweep(b, { x, y, sweep }, t) {
-  const r = trinkets.sweep.radius
+export function drawSweep(b, { x, y, level, sweep }, t) {
+  const r = sweepRadius(level)
   const fade = Math.min(1, sweep * 4)
   b.tell.ring('ripple', x, y, 0.12, r * 1.02, amber, 0.74 * fade)
   if (!t) return
@@ -35,11 +35,15 @@ export function drawFar(b, { x, y, remaining }) {
   b.tell.sprite('star', x, y, 1.1, 0.43, b.white, fade)
 }
 
-// Sight lanterns only arrive in the owning team's snapshots.
+// The host sends only allied lamps, visible enemy lamps and scanner echoes.
 export function createLanterns(scene) {
   const lights = []
   const gold = new T.MeshStandardMaterial({ color: 0xedb764, metalness: 0.28, roughness: 0.41 })
   const teal = new T.MeshBasicMaterial({ color: 0x83ffe8 })
+  const red = new T.MeshBasicMaterial({ color: 0xff453e })
+  const blue = new T.MeshBasicMaterial({ color: azure })
+  const copper = new T.MeshBasicMaterial({ color: 0xffb14d })
+  const violet = new T.MeshBasicMaterial({ color: 0xbc64ff })
   const slate = new T.MeshStandardMaterial({ color: 0x164860 })
   const socket = new T.CylinderGeometry(0.23, 0.33, 0.13, 6)
   const stem = new T.CylinderGeometry(0.066, 0.115, 0.73, 6)
@@ -47,6 +51,8 @@ export function createLanterns(scene) {
   const gem = new T.OctahedronGeometry(0.165)
   const cap = new T.CylinderGeometry(0.06, 0.19, 0.14, 5)
   const ring = new T.RingGeometry(0.46, 0.5, 48).rotateX(-Math.PI / 2)
+  const pip = new T.BoxGeometry(0.16, 0.07, 0.07)
+  const silhouette = new T.CapsuleGeometry(0.37, 1, 4, 8)
   function add() {
     const root = new T.Group()
     function part(geometry, material, y) {
@@ -63,29 +69,45 @@ export function createLanterns(scene) {
     const disc = part(halo, gold, 1.24)
     disc.rotation.x = -0.56
     const meter = part(ring.clone(), teal, 0.11)
+    const marker = part(silhouette, red, 0.95)
+    const health = Array.from({ length: 4 }, () => part(pip, red, 1.9))
     scene.add(root)
-    lights.push({ root, crystal, disc, meter })
+    lights.push({ root, crystal, disc, meter, marker, health })
   }
   return {
     draw(entries, t) {
       while (lights.length < entries.length) add()
       for (let index = 0; index < lights.length; index++) {
-        const { root, crystal, disc, meter } = lights[index]
+        const { root, crystal, disc, meter, marker, health } = lights[index]
         const p = entries[index]
         root.visible = !!p
         if (!p) continue
         root.position.set(p.x, 0, p.y)
+        const tint = p.enemy ? red : p.disabled ? slate : p.far ? blue : p.control ? copper : teal
+        for (const part of root.children) part.visible = !p.trace
+        marker.visible = !!p.trace
+        if (p.trace) {
+          marker.material = p.trace === 'hero' ? red : violet
+          marker.scale.y = (p.trace === 'hero' ? 1 : 0.6) * (1 + 0.1 * Math.sin(t * 8))
+          continue
+        }
+        for (let i = 0; i < health.length; i++) {
+          health[i].visible = i < p.maxHp && (p.enemy || p.hp < p.maxHp)
+          health[i].position.x = (i - (p.maxHp - 1) / 2) * 0.2
+          health[i].material = i < p.hp ? tint : slate
+        }
+        crystal.material = meter.material = tint
         disc.rotation.y = 0.42 * Math.sin(t * 2)
         crystal.position.y = disc.position.y = 1.29 + 0.05 * Math.sin(t * 3.5)
         crystal.rotation.y = t * 2
         if (p.remaining < 4) crystal.visible = Math.sin(t * 14) > -0.25
         else crystal.visible = true
-        meter.geometry.setDrawRange(0, 6 * Math.ceil((48 * p.remaining) / ward.duration))
+        meter.geometry.setDrawRange(0, 6 * Math.ceil(48 * (p.duration ? p.remaining / p.duration : 1)))
       }
     },
     dispose() {
       for (const { meter } of lights) meter.geometry.dispose()
-      for (const resource of [socket, stem, halo, gem, cap, ring, gold, teal, slate]) resource.dispose()
+      for (const resource of [socket, stem, halo, gem, cap, ring, pip, silhouette, gold, teal, slate, red, blue, copper, violet]) resource.dispose()
     },
   }
 }

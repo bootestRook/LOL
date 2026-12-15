@@ -1,8 +1,8 @@
-// From the project root: node tools/rigging/check.mjs 0 1 2 3 4 5 6 --joints
+// From the isolated project root: npm test -- tools/rigging/check.mjs 0 1 2 3 4 5 6 --joints
 // Local files can be passed in place of hero IDs, e.g. work/actors2/test.glb.
+import { launchBrowser } from '../testing/browser.js'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
-import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -274,9 +274,7 @@ const source = await build({
     'window.inspect = ([data, joints]) => (' + inspect.toString() + ')(T, GLTFLoader, data, joints)'},
   bundle:true, platform:'browser', write:false
 })
-const localChrome = process.env.LOCALAPPDATA + '/ms-playwright/chromium_headless_shell-1234/chrome-headless-shell-win64/chrome-headless-shell.exe'
-const executablePath = process.env.CHROME_PATH || (existsSync(localChrome) ? localChrome : undefined)
-const browser = await chromium.launch({executablePath, headless:true, args:['--enable-unsafe-swiftshader']})
+const browser = await launchBrowser()
 try {
   for (const id of inputs) {
     const path = /^\d+$/.test(id) ? 'public/heroes/' + id + '.glb' : id

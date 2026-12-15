@@ -1,38 +1,54 @@
+import '../tools/testing/guard.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { blocked, clearLine, map } from '../shared/map.js'
 import { cast } from '../server/abilities.js'
 import { Simulation } from '../server/simulation.js'
 
-function match(rank = 1) {
+function match(rank = 1, equipped = false) {
   const seats = Array(10).fill(null)
   for (const [id, hero] of [[0, 6], [1, 4], [5, 3], [6, 1], [7, 0]]) {
     seats[id] = { hero, bot: false, spells: [0, 7] }
   }
   const sim = new Simulation(seats)
   const [hero, ally, foe, rear, side] = sim.heroes
-  Object.assign(hero, { x: 60, y: 60, level: 6 + (rank - 1) * 5 })
+  while (hero.level < 6 + (rank - 1) * 5) sim.gainXp(hero, hero.nextXp)
+  if (equipped) {
+    hero.gold = foe.gold = 1500
+    sim.buy(hero, 1038) // +40 attack
+    sim.gainXp(foe, foe.nextXp) // Level growth must not contribute to the collision bonus.
+    sim.buy(foe, 1011) // +350 health
+    sim.buy(rear, 1029) // +15 armor
+  }
+  Object.assign(hero, { x: 60, y: 60 })
   hero.ranks[2] = rank
   Object.assign(foe, { x: 62, y: 60 })
+  // Damage events keep a second hit or a tick of regeneration from skewing the result.
+  const hits = []
   const advance = (n) => {
-    for (let i = 0; i < n; i++) sim.tick()
+    for (let i = 0; i < n; i++) {
+      sim.tick()
+      for (const e of sim.events) if (e.kind === 'damage' && e.src === hero.id) hits.push(e)
+    }
+  }
+  const assertHit = (target, raw = 155) => {
+    const values = hits.filter(e => e.target === target.id).map(e => e.value)
+    assert.deepEqual(values, raw ? [Math.round(raw * 100 / (100 + target.armor))] : [])
   }
   const castR = () => {
     sim.input(hero.id, { cast: { skill: 2, target: foe.id, x: foe.x - hero.x, y: foe.y - hero.y } })
-    sim.tick()
+    advance(1)
     assert.ok(Math.abs(foe.root - 0.25) < 1e-7)
   }
-  return { sim, hero, ally, foe, rear, side, advance, castR }
+  return { sim, hero, ally, foe, rear, side, advance, castR, assertHit }
 }
 
 test('翻江 hits once per enemy and adds only the kicked champion’s bonus health to collision damage', () => {
   for (const rank of [1, 2, 3]) {
-    const { sim, hero, foe, rear, ally, side, castR, advance } = match(rank)
-    hero.atk += 45
-    foe.maxHp += 400
-    foe.hp = foe.maxHp
-    foe.armor = 0.2
-    Object.assign(rear, { x: 66, y: 60, armor: 0.25 })
+    const { sim, hero, foe, rear, ally, side, castR, advance, assertHit } = match(rank, true)
+    assert.ok(Math.abs(hero.atk - hero.baseAtk - 40) < 1e-7)
+    assert.equal(foe.maxHp - foe.baseHp, 350)
+    Object.assign(rear, { x: 66, y: 60 })
     Object.assign(ally, { x: 64, y: 60 })
     Object.assign(side, { x: 66, y: 62.1 })
     castR()
@@ -41,8 +57,8 @@ test('翻江 hits once per enemy and adds only the kicked champion’s bonus hea
     advance(1)
     const event = sim.events.find(e => e.kind === 'tideHit')
     assert.deepEqual([event.skill, event.x, event.y, event.tx, event.ty], [2, 62, 60, 68.4, 60])
-    const initial = [150, 350, 550][rank - 1] + 90
-    assert.equal(foe.maxHp - foe.hp, Math.round(initial * 0.8))
+    const initial = [155, 345, 535][rank - 1] + 1.95 * 40
+    assertHit(foe, initial)
     assert.equal(foe.airborne, 1)
     assert.equal(rear.hp, rear.maxHp)
     advance(8)
@@ -54,14 +70,15 @@ test('翻江 hits once per enemy and adds only the kicked champion’s bonus hea
     advance(4)
     assert.equal(foe.airborne, 0)
     assert.equal(sim.kicks.length, 0)
-    assert.equal(rear.maxHp - rear.hp, Math.round((initial + [48, 60, 72][rank - 1]) * 0.75))
+    assertHit(foe, initial)
+    assertHit(rear, initial + 350 * [0.12, 0.15, 0.18][rank - 1])
     assert.equal(ally.hp, ally.maxHp)
     assert.equal(side.hp, side.maxHp)
   }
 })
 
 test('Flash during the five-step windup reverses 翻江 while the target cannot walk or Flash', () => {
-  const { sim, hero, foe, rear, castR, advance } = match()
+  const { sim, hero, foe, rear, castR, advance, assertHit } = match()
   Object.assign(rear, { x: 58, y: 60 })
   castR()
   sim.input(foe.id, { x: 1, y: 0, cast: { skill: 4, x: 0, y: 4 } })
@@ -72,24 +89,24 @@ test('Flash during the five-step windup reverses 翻江 while the target cannot 
   assert.equal(hero.x, 64)
   advance(17)
   assert.equal(foe.x, 55.6)
-  assert.equal(rear.maxHp - rear.hp, 150)
+  assertHit(rear)
 })
 
 test('R then Flash works on the same input frame and the last windup frame, not after impact', () => {
   for (const delay of [0, 5, 6]) {
-    const { sim, hero, foe, advance } = match()
+    const { sim, hero, foe, advance, assertHit } = match()
     sim.input(hero.id, { cast: { skill: 2, target: foe.id, ground: { x: 62, y: 60 } } })
     advance(delay)
     sim.input(hero.id, { cast: { skill: 4, ground: { x: 64, y: 60 } } })
     advance(22 - delay)
     assert.equal(hero.x, 64)
     assert.equal(foe.x, delay < 6 ? 55.6 : 68.4)
-    assert.equal(foe.maxHp - foe.hp, 150)
+    assertHit(foe)
   }
 })
 
 test('an angled F-slot Flash turns the kick toward the new line of enemies', () => {
-  const { sim, hero, foe, rear, side, castR, advance } = match()
+  const { sim, hero, foe, rear, side, castR, advance, assertHit } = match()
   hero.spells = [7, 0]
   Object.assign(rear, { x: 66, y: 60 })
   Object.assign(side, { x: 62, y: 65 })
@@ -99,7 +116,7 @@ test('an angled F-slot Flash turns the kick toward the new line of enemies', () 
   advance(17)
   assert.deepEqual([foe.x, foe.y], [62, 66.4])
   assert.equal(rear.hp, rear.maxHp)
-  assert.equal(side.maxHp - side.hp, 150)
+  assertHit(side)
 })
 
 test('the rooted target cannot escape with a last-frame Flash on either alternating turn order', () => {
@@ -116,16 +133,16 @@ test('the rooted target cannot escape with a last-frame Flash on either alternat
 
 test('death before contact cancels the kick, death on impact or mid-flight preserves collision', () => {
   for (const when of ['before', 'impact', 'mid-flight']) {
-    const { sim, hero, foe, rear, castR, advance } = match()
+    const { sim, hero, foe, rear, castR, advance, assertHit } = match()
     Object.assign(rear, { x: 68, y: 60 })
     if (when === 'impact') foe.hp = 1
     castR()
-    if (when === 'before') sim.damage(hero, foe, foe.hp)
+    if (when === 'before') sim.damage(hero, foe, Math.ceil(foe.hp), true)
     advance(8)
-    if (when === 'mid-flight') sim.damage(hero, foe, foe.hp)
+    if (when === 'mid-flight') sim.damage(hero, foe, Math.ceil(foe.hp), true)
     assert.equal(foe.hp, 0)
     advance(16)
-    assert.equal(rear.maxHp - rear.hp, when === 'before' ? 0 : 150)
+    assertHit(rear, when === 'before' ? 0 : 155)
     assert.equal(hero.cd[2] === 0, when === 'before')
   }
 })
@@ -169,13 +186,29 @@ test('knockups ignore Cleanse and interrupt attacks, abilities and recall', () =
 })
 
 test('collision checks continue during the airborne tail after landing', () => {
-  const { rear, castR, advance } = match()
+  const { rear, castR, advance, assertHit } = match()
   castR()
   advance(21)
   Object.assign(rear, { x: 68, y: 61.5 })
   advance(1)
   assert.equal(rear.airborne, 1)
-  assert.equal(rear.maxHp - rear.hp, 150)
+  assertHit(rear)
+})
+
+test('a shield on a secondary target absorbs both collision damage and knockup only for that target', () => {
+  const { sim, foe, rear, side, castR, advance, assertHit } = match()
+  rear.gold = 2000
+  sim.buy(rear, 4632)
+  Object.assign(rear, { x: 65, y: 60 })
+  Object.assign(side, { x: 67, y: 60 })
+  castR()
+  advance(16)
+  assertHit(foe)
+  assertHit(rear, 0)
+  assert.equal(rear.airborne, 0)
+  assert.ok(rear.gearCd[4632] > 0)
+  assertHit(side)
+  assert.ok(side.airborne > 0)
 })
 
 test('a narrow ridge can be crossed but a thick cliff and the world boundary shorten the flight', () => {
@@ -194,10 +227,10 @@ test('a narrow ridge can be crossed but a thick cliff and the world boundary sho
 })
 
 test('collision hits lane minions and monsters, but epic monsters retain control', () => {
-  const { sim, castR, advance } = match()
+  const { sim, castR, advance, assertHit } = match()
   const minion = sim.add({
     kind: 'minion', type: 'melee', lane: 1, team: 1, r: 0.4, hp: 500, x: 65, y: 60,
-    range: 1, speed: 0, attackCd: 10, _path: [], _step: 0,
+    armor: 20, mr: 0, range: 1, speed: 0, attackCd: 10, _path: [], _step: 0,
   })
   for (const kind of ['small', 'dragon']) sim.spawnMonster({ kind, x: 66, y: 60 })
   const [small, dragon] = sim.units.slice(-2)
@@ -206,5 +239,5 @@ test('collision hits lane minions and monsters, but epic monsters retain control
   advance(16)
   assert.ok(minion.airborne > 0 && small.airborne > 0)
   assert.equal(dragon.airborne, 0)
-  for (const u of [minion, small, dragon]) assert.equal(u.maxHp - u.hp, 150)
+  for (const u of [minion, small, dragon]) assertHit(u)
 })

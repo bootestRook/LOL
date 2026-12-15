@@ -198,7 +198,7 @@ export function finishDraft(room) {
     if (!p) continue
     // Mark only explicitly configured practice bots, before any offline player takeover.
     if (room.mode === 'solo' && p.bot && p.difficulty === dummyDifficulty) p.dummy = true
-    if (p.bot && (p.hero === 6 || p.hero === 7) && p.lane === 1) p.spells = [0, 6]
+    if (p.bot && !p.dummy && p.lane === 1) p.spells = [0, 6]
     if (!p.connected) p.bot = true
   }
   room.sim = new Simulation(seats)

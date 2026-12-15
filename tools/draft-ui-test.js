@@ -1,7 +1,7 @@
+import { launchBrowser } from './testing/browser.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright'
 import { createGameServer } from '../server/index.js'
 import { heroes } from '../shared/data.js'
 import { advanceDraft } from './draft-test.js'
@@ -12,10 +12,7 @@ const server = createGameServer()
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 const url = 'http://127.0.0.1:' + server.address().port
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH,
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 810 } })
   const errors = []
@@ -77,9 +74,13 @@ try {
   await page.selectOption('.ds-filter select', '战士')
   assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['霁锋', '烛霄', '沧律'])
   await page.selectOption('.ds-filter select', '刺客')
-  assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['夜衡'])
+  const assassins = heroes.filter(hero => hero.role === '刺客').map(hero => hero.name)
+  assert.ok(assassins.includes('绫鸢') && assassins.includes('夜衡') && assassins.includes('绛离'))
+  assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), assassins)
   await page.selectOption('.ds-filter select', '')
   const search = page.locator('.ds-filter input')
+  await search.fill('刺客')
+  assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), assassins)
   for (const q of ['Fy', '绯', 'fei yu', 'fyu', '射手']) {
     await search.fill(q)
     assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['绯羽'])
@@ -111,14 +112,32 @@ try {
     assert.ok(await page.isVisible('button[data-hero="7"]'))
   }
   await click('[data-lane="-1"]')
+  for (const q of ['绫鸢', 'Ly', 'ling yuan', '驭风使']) {
+    await search.fill(q)
+    assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['绫鸢'])
+  }
+  for (const lane of [0, 1, 2, 3, 4]) {
+    await click(`[data-lane="${lane}"]`)
+    assert.equal(await page.isVisible('button[data-hero="8"]'), lane === 1 || lane === 2)
+  }
+  await click('[data-lane="-1"]')
+  for (const q of ['绛离', 'Jl', 'jiang li', '绘魂师', '傀儡']) {
+    await search.fill(q)
+    assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['绛离'])
+  }
+  for (const lane of [0, 1, 2, 3, 4]) {
+    await click(`[data-lane="${lane}"]`)
+    assert.equal(await page.isVisible('button[data-hero="9"]'), lane === 0 || lane === 2)
+  }
+  await click('[data-lane="-1"]')
   await search.fill('xyz')
   assert.ok(await page.isVisible('.ds-grid p'))
   await search.clear()
   await click('button[data-hero="5"]')
   await click('[data-details="5"]')
   const details = await page.locator('.spell-list').innerText()
-  assert.match(details, /50 → 30 法力/)
-  assert.match(details, /60 → 100 法力/)
+  assert.match(details, /45 → 25 法力/)
+  assert.match(details, /60 → 80 法力/)
   assert.match(details, /充能 17 → 13 秒/)
   await click('.dialog [data-action=close]')
   await click('button[data-hero="6"]')
@@ -144,7 +163,32 @@ try {
   assert.deepEqual(skills.slice(0, 6), ['连星', '星遁', '归轨', '晷界', '引星', '天轨五斩'])
   assert.match(await page.locator('.spell-recast small').innerText(), /Q 三段\s+5 秒内\s+无消耗/)
   const stars = (await page.locator('.spell-list small').allTextContents()).join('\n')
-  for (const cd of ['11 → 7', '17 → 13', '13 → 9', '36 → 24']) assert.ok(stars.includes(cd + ' 秒'))
+  for (const cd of ['12 → 8', '20 → 16', '9 → 5', '95 → 55']) assert.ok(stars.includes(cd + ' 秒'))
+  await click('.dialog [data-action=close]')
+  await click('button[data-hero="8"]')
+  await page.waitForSelector('#splash img[src="/art/8.webp"]')
+  await click('[data-details="8"]')
+  const { passive, skills: [q, e, r, w] } = heroes[8]
+  assert.deepEqual((await page.locator('.spell-list b').allTextContents()).slice(0, 6),
+    [passive.name, q.name, w.name, e.name, r.name, r.recast.name])
+  assert.match(await page.locator('.spell-recast small').innerText(), /R 二段\s+10 秒内\s+无消耗/)
+  await shot('lingyuan-skills')
+  await click('.dialog [data-action=close]')
+  await click('button[data-hero="9"]')
+  await page.waitForSelector('#splash img[src="/art/9.webp"]')
+  await click('[data-details="9"]')
+  const artist = heroes[9]
+  const names = () => page.locator('.spell-list b').allTextContents()
+  const body = [artist.passive.name, ...[0, 3, 1, 2].map(k => artist.skills[k].name)]
+  assert.deepEqual((await names()).slice(0, 5), body)
+  await click('[data-hero-form="puppet"]')
+  const [recall, bind, dash, swap] = artist.puppetSkills
+  assert.deepEqual((await names()).slice(0, 6),
+    [artist.passive.name, recall.name, swap.name, bind.name, bind.recast.name, dash.name])
+  assert.match(await page.locator('.spell-list small').nth(1).textContent(), /Q\s+无消耗/)
+  await shot('jiangli-puppet-skills')
+  await click('[data-hero-form="body"]')
+  assert.deepEqual((await names()).slice(0, 5), body)
   await click('.dialog [data-action=close]')
   await page.selectOption('.ds-bottom select', '3')
   await click('button[data-hero="1"]')
