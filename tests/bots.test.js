@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
 import { think, signalBots } from '../server/bots.js'
+import { addPlayer, createRoom, finishDraft, rosterAction } from '../server/roster.js'
 import { map } from '../shared/map.js'
-import { kegLink, upgradeCost } from '../shared/data.js'
+import { defaultSpells, kegLink, upgradeCost } from '../shared/data.js'
 
 const match = () =>
   new Simulation(Array.from({ length: 10 }, (_, id) => ({
@@ -296,4 +297,99 @@ test('global support requires team vision and other bots only dismantle visible,
   assert.equal(think(sim, ally).target, null)
   lamp.hp = 1
   assert.equal(think(sim, ally).target, lamp.id)
+})
+
+function tideMatch() {
+  const seats = Array(10).fill(null)
+  seats[0] = { hero: 6, bot: false, lane: 1, spells: [0, 6] }
+  seats[1] = { hero: 1, bot: false }
+  seats[5] = { hero: 2, bot: false }
+  const sim = new Simulation(seats)
+  const [hero, ally, foe] = sim.heroes
+  Object.assign(hero, { x: 60, y: 60, level: 6, points: 0, ranks: [3, 1, 1, 1] })
+  return { sim, hero, ally, foe }
+}
+
+test('tide jungler uses smite and empowered attacks without changing human or rematch spells', () => {
+  const room = createRoom('solo')
+  const host = addPlayer(room, '房主')
+  const send = msg => assert.equal(rosterAction(room, host, msg, 0), undefined)
+  send({ op: 'seat', id: 5 })
+  send({ op: 'bot', id: 0, hero: 6, lane: 1 })
+  send({ op: 'start' })
+  send({ op: 'select', hero: 6 })
+  send({ op: 'lane', lane: 1 })
+  finishDraft(room)
+  const { sim } = room
+  const [hero, human] = sim.heroes
+  assert.deepEqual(hero.spells, [0, 6])
+  assert.deepEqual(human.spells, defaultSpells)
+  const casts = [], returns = []
+  for (let i = 0; i < 600 && hero.cs < 2; i++) {
+    const before = hero.mana
+    sim.tick()
+    for (const e of sim.events) {
+      if (e.src !== hero.id) continue
+      if (e.kind === 'cast') casts.push(e)
+      if (e.kind === 'attack' && hero.cs === 1) returns.push(Math.floor(hero.mana - before))
+    }
+  }
+  assert.equal(hero.cs, 2)
+  assert.ok(casts.some(e => e.skill === 0 && !e.second))
+  assert.ok(casts.some(e => e.skill === 0 && e.second))
+  assert.ok(casts.some(e => e.spell === 'smite'))
+  assert.deepEqual(returns.slice(0, 2), [20, 10])
+  room.phase = 'end'
+  send({ op: 'again' })
+  assert.deepEqual(room.seats[0].spells, defaultSpells)
+})
+
+test('tide fighter conserves energy in melee and only follows the intended target into safety', () => {
+  const { sim, hero, foe } = tideMatch()
+  hero.mana = 5
+  assert.equal(think(sim, hero).recall, undefined)
+  Object.assign(hero, { mana: 200, flurry: 2 })
+  Object.assign(foe, { x: 62, y: 60 })
+  assert.equal(think(sim, hero).cast, undefined)
+  assert.equal(think(sim, hero).target, foe.id)
+  foe.x = 67
+  assert.equal(think(sim, hero).cast.skill, 0)
+  hero.recast[0] = 2
+  hero.qTarget = 99
+  assert.equal(think(sim, hero).cast, undefined)
+  hero.qTarget = foe.id
+  assert.equal(think(sim, hero).cast.skill, 0)
+  Object.assign(hero, { x: 60, y: 55 })
+  Object.assign(foe, { x: 66, y: 52 })
+  assert.equal(think(sim, hero).cast, undefined)
+})
+
+test('tide fighter jumps to a retreating ally before spending a ward or flash', () => {
+  const { sim, hero, ally, foe } = tideMatch()
+  Object.assign(foe, { x: 64, y: 60 })
+  Object.assign(ally, { x: 57, y: 63 })
+  signalBots(sim, hero.team, 'retreat', hero.x, hero.y)
+  const order = think(sim, hero)
+  assert.equal(order.ward, undefined)
+  assert.deepEqual(order.cast, { skill: 3, x: -3, y: 3 })
+  sim.input(hero.id, order)
+  for (let i = 0; i < 10; i++) sim.tick()
+  assert.ok(hero.shield && ally.shield)
+  assert.equal(hero.cd[4], 0)
+})
+
+test('hell tide fighter hops behind an opponent and kicks them back to a teammate', () => {
+  const { sim, hero, ally, foe } = tideMatch()
+  Object.assign(foe, { x: 62, y: 60 })
+  Object.assign(ally, { x: 56, y: 60 })
+  hero.difficulty = 2
+  sim.setBot(hero.id, true)
+  const casts = []
+  for (let i = 0; i < 35; i++) {
+    sim.tick()
+    for (const e of sim.events) if (e.src === hero.id && e.kind === 'cast') casts.push(e.skill)
+  }
+  assert.ok(hero.ward.x > 62)
+  assert.deepEqual(casts.slice(0, 2), [3, 2])
+  assert.ok(Math.hypot(foe.x - ally.x, foe.y - ally.y) < 2)
 })

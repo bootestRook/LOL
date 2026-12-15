@@ -102,7 +102,7 @@ async function desktop(a) {
   assert.equal(await page.locator('#attack').isVisible(), false)
   assert.equal(a.me().autoLearn, false)
   assert.equal(a.me().ranks[0], 0)
-  await keyboard.press('Alt+KeyQ')
+  await keyboard.press('Control+KeyQ')
   await until(() => a.me().ranks[0] === 1)
   await page.waitForSelector('[data-skill="0"]:not(.untrained)')
   await keyboard.down('Tab')

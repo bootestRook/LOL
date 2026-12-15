@@ -3,11 +3,12 @@ import { createInk } from './effects/ink.js'
 import { castDuration, drawCast, drawStorm } from './effects/casts.js'
 import { spellStatus } from './effects/summons.js'
 import { drawLamps, drawImpact, burstLinks } from './effects/lanterns.js'
+import { drawTideHit, drawTideStrike, tideStatus } from './effects/tides.js'
 
 const { sin, cos, PI, min, max } = Math
 const tau = 2 * PI
 const teamColors = [0x49c4f1, 0xff5446, 0xb48ceb].map((c) => new Color(c))
-const magic = [0x26d6bb, 0xff733f, 0x628ff4, 0xe7a253, 0x59d78c, 0xff821e].map((c) => new Color(c))
+const magic = [0x26d6bb, 0xff733f, 0x628ff4, 0xe7a253, 0x59d78c, 0xff821e, 0x33cef5].map((c) => new Color(c))
 const white = new Color(0xfffaed),
   gold = new Color(0xffdc89),
   green = new Color(0x9bffbd)
@@ -20,6 +21,8 @@ const lifetime = {
   burn: 2.5, burst: 0.61, sun: 0.69,
 }
 const trailFade = 0.08
+const tideDash = e => e.type === 6 && e.kind === 'cast' &&
+  (e.skill === 0 && e.second || e.skill === 3 && !e.second)
 const height = {
   tower: 3.4,
   core: 3.5,
@@ -116,6 +119,7 @@ export function createEffects(scene) {
     const hero = kind === 'hero',
       tower = kind === 'tower' || kind === 'core'
     const color = hero ? magic[type] : faction[team]
+    if (hero && type === 6) return drawTideStrike(brush, e, angle, dist, p)
     const size = tower ? 1.4 : hero || type === 'super' ? 1 : type === 'cannon' ? 0.8 : 0.58
     if (flight === 0 || (dist < 4 && (type === 'melee' || type === 'super' || kind === 'monster'))) {
       const edge = angle + (hero ? ease(p) * 1.87 : (ease(p) - 0.32) * 2.75)
@@ -228,6 +232,19 @@ export function createEffects(scene) {
 
   function event(e, units, time) {
     let life = e.kind === 'cast' ? castDuration(e) : e.flight ? e.flight + trailFade : lifetime[e.kind]
+    if (tideDash(e)) {
+      // Switching from pursuit to a ward hop starts a new wake.
+      const previous = active.find(f => f.life && f.e.src === e.src && tideDash(f.e))
+      if (previous) previous.life = 0
+    }
+    if (e.kind === 'tideHit') {
+      life = e.skill === 2 ? 1.12 : e.skill === 1 ? .61 : .36
+      if (e.skill === 0) {
+        // A moving target can intercept the first wave anywhere on its path.
+        const shot = active.find(({ e: a }) => a.kind === 'cast' && a.src === e.src && a.skill === 0 && !a.second)
+        if (shot) shot.life = 0
+      }
+    }
     if (e.kind === 'rain') {
       // Only an actual impact can extend the warning beyond the wind-up.
       const previous = active.find(f => f.e.kind === 'rain' && f.e.src === e.src)
@@ -237,7 +254,7 @@ export function createEffects(scene) {
     if (!life || (e.kind === 'heal' && e.value < 6)) return
     const f = pool.pop() || {}
     f.e = e
-    f.start = e.flight || e.type === 5 ? time : undefined
+    f.start = e.flight || e.type === 5 || e.type === 6 ? time : undefined
     if (e.kind === 'burst') f.links = burstLinks(e, units)
     if (e.kind === 'attack' || e.kind === 'shot' || e.kind === 'damage' || e.kind === 'heal') {
       const target = units.find((u) => u.id === e.target)
@@ -255,7 +272,7 @@ export function createEffects(scene) {
         // Lethal hits remove the unit before the frame is drawn. Use the
         // authoritative impact point and ignore intervening skill damage.
         const shot = active.find(({ e: a, start }) =>
-          a.flight && a.src === e.src && a.target === e.target && Math.abs(start + a.flight - time) < 1e-6)
+          a.flight && a.kind !== 'tideHit' && a.src === e.src && a.target === e.target && Math.abs(start + a.flight - time) < 1e-6)
         if (shot) {
           shot.tx = e.x
           shot.ty = e.y
@@ -277,6 +294,9 @@ export function createEffects(scene) {
     switch (e.kind) {
       case 'cast':
         drawCast(brush, e, age, p)
+        break
+      case 'tideHit':
+        drawTideHit(brush, e, age, p)
         break
       case 'attack':
       case 'shot':
@@ -345,7 +365,9 @@ export function createEffects(scene) {
     active.length = write
     drawLamps(brush, t, lampAim)
     for (const u of units) {
-      if (u.hp > 0 && !u.hidden && (u.kind === 'hero' || u.stun > 0) && nearby(u.x, u.y)) status(u, t)
+      if (!u.hp || u.hidden || !nearby(u.x, u.y)) continue
+      if (u.kind === 'hero' || u.stun > 0) status(u, t)
+      if (u.tideMark != null || u.tideSlow || u.buffs?.omnivamp) tideStatus(brush, u, t)
     }
     flush()
   }

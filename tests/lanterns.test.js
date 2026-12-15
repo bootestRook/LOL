@@ -139,6 +139,21 @@ test('buffered Q sticks to the selected unit and a denied lantern never redirect
   assert.equal(rival.hp, rival.maxHp)
 })
 
+test('the same last-frame blink moves a shot origin but preserves a confirmed rain location', () => {
+  for (const skill of [0, 2]) {
+    const { sim, h, foe, advance } = match()
+    Object.assign(foe, { x: 64, y: 60 })
+    sim.input(h.id, { cast: { skill, ground: { x: 64, y: 60 } } })
+    advance(5)
+    sim.input(h.id, { cast: { skill: 4, ground: { x: 62, y: 60 } } })
+    const events = advance(1)
+    const release = events.find(e => e.kind === (skill ? 'rain' : 'shot'))
+    assert.equal(h.x, 62)
+    assert.equal(release.x, skill ? 64 : 62)
+    if (!skill) assert.equal(release.target, foe.id)
+  }
+})
+
 test('a minion killed with Q grants bonus gold and star dust in addition to its normal bounty', () => {
   const { sim, h, advance } = match()
   const minion = sim.add({ team: 1, kind: 'minion', type: 'ranged', hp: 60,

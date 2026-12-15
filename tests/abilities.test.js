@@ -14,7 +14,7 @@ function duel(type) {
     x: 60, y: 60, level: 6, angle: 0, points: 6,
   })
   for (const learn of skillOrder.slice(0, 4)) sim.input(hero.id, { learn })
-  hero.mana = hero.maxMana = heroes[type].mana + 22 * (hero.level - 1)
+  if (!heroes[type].energy) hero.mana = hero.maxMana = heroes[type].mana + 22 * (hero.level - 1)
   const foe = Object.assign(sim.heroes[5], { x: 62, y: 60 })
   const ally = sim.heroes[(seat + 1) % 5]
   const advance = (frames) => {
@@ -23,7 +23,12 @@ function duel(type) {
   return { sim, hero, foe, ally, advance }
 }
 
-test('opening attacks and QWER costs preserve attack cadence and health and mana pools', () => {
+// Aim at the opponent two metres away, or self-cast an ally-only spell.
+function castFirst(sim, hero, index) {
+  return cast(sim, hero, index, heroes[hero.type].skills[index].target === 'ally' ? 0 : 2, 0)
+}
+
+test('opening attacks and QWER costs preserve attack cadence, health and resource pools', () => {
   const opening = [
     // HP, mana, attack, attack interval, QWER mana, QWER base cooldowns
     [1180, 330, 64, 0.89, [55, 60, 55, 100], [11, 12, 12, 100]],
@@ -32,6 +37,7 @@ test('opening attacks and QWER costs preserve attack cadence and health and mana
     [1510, 350, 62, 1.05, [60, 60, 65, 100], [12, 13, 14, 120]],
     [1060, 420, 54, 1.02, [60, 65, 75, 100], [12, 14, 10, 120]],
     [1120, 280, 64, 0.95, [50, 60, 0, 100], [4.5, 22, 17, 160]],
+    [1160, 200, 66, 0.9, [50, 50, 50, 0], [10, 8, 8, 110]],
   ]
   const sim = new Simulation(heroes.map((_, hero) => ({ hero, bot: false })))
   for (const h of sim.heroes) {
@@ -57,12 +63,17 @@ test('skill ranks determine cooldowns, recharge and mana before cooldown reducti
         assert.equal(hero.ranks[i], rank)
         const expected = (skill.cd - (rank - 1) * skill.cdPerRank) * 0.75
         if (type === 5 && i === 0) assert.equal(expected, 4.5 * 0.75)
+        else if (type === 6 && (i === 1 || i === 3)) assert.equal(expected, 8 * 0.75)
         else assert.ok(expected > 0 && expected < previous, skill.name)
         assert.equal(cooldown(hero, i), expected, skill.name)
         const cost = type === 5 && i === 0 ? 55 - 5 * rank : type === 5 && i === 3 ? 50 + 10 * rank : skill.mana
         assert.equal(manaCost(hero, i), cost, skill.name)
-        assert.ok(cast(sim, hero, i, 2, 0), skill.name)
-        assert.equal(skill.charges ? hero.recharge : hero.cd[i], expected, skill.name)
+        assert.ok(castFirst(sim, hero, i), skill.name)
+        if (type === 6 && i === 3) {
+          assert.equal(hero.cd[i], 0)
+          assert.equal(hero.recast[i], 3)
+          assert.equal(hero._tideCd[i], expected)
+        } else assert.equal(skill.charges ? hero.recharge : hero.cd[i], expected, skill.name)
         if (skill.charges) {
           assert.equal(hero.cd[i], 0.5)
           assert.equal(hero.charges, [3, 3, 4, 4, 5][rank - 1] - 1)
@@ -84,8 +95,9 @@ test('first-rank spells at base stats include every hit, shield and heal', () =>
     [75, 55, 0, 170],
     [70, 0, 55, 4 * 35],
     [74, 0, 0, 12 * 40],
+    [60, 0, Math.round(35 + 0.9 * 66), 150],
   ]
-  const shields = { '0E': 65, '2W': 65, '3E': 83, '4W': 60 }
+  const shields = { '0E': 65, '2W': 65, '3E': 83, '4W': 60, '6W': 60 }
   const heals = { '3W': 21, '4E': 65, '4R': 4 * 50, '5W': 178 }
   for (const type of heroes.keys()) {
     for (const [slot, i] of skillOrder.slice(0, 4).entries()) {
@@ -93,7 +105,7 @@ test('first-rank spells at base stats include every hit, shield and heal', () =>
       const key = type + skillKeys[i]
       if (i !== 2) hero.level = 1
       sim.damage(foe, hero, hero.hp - 100)
-      assert.ok(cast(sim, hero, i, 2, 0), key)
+      assert.ok(castFirst(sim, hero, i), key)
       assert.equal(hero.shield, shields[key] ?? 0, key)
       advance(key === '5R' ? 165 : i === 2 ? 61 : 16)
       assert.equal(foe.maxHp - foe.hp, damage[type][slot], key)
@@ -117,12 +129,12 @@ test('each build can be completed in six unique purchases', () => {
     assert.ok(hero.speed > heroes[type].speed)
     assert.ok(hero.cdr > 0)
     const manaBonus = ids.reduce((sum, i) => sum + (items[i].mana || 0), 0)
-    assert.equal(hero.maxMana, heroes[type].mana + 22 * (hero.level - 1) + manaBonus)
+    assert.equal(hero.maxMana, type === 6 ? 200 : heroes[type].mana + 22 * (hero.level - 1) + manaBonus)
   }
 })
 
-test('all 24 hero abilities and D/F spend resources once and have an effect', () => {
-  assert.equal(heroes.length, 6)
+test('all 28 hero abilities and D/F spend resources once per cast and have an effect', () => {
+  assert.equal(heroes.length, 7)
   assert.equal(skillOrder.map((i) => skillKeys[i]).join(''), 'QWERDF')
   for (const [type, def] of heroes.entries()) {
     assert.equal(def.skills.length, 6)
@@ -132,21 +144,30 @@ test('all 24 hero abilities and D/F spend resources once and have an effect', ()
       if (type === 5 && i === 3) sim.stun(hero, 2)
       const before = hero.mana
       const preview = cooldown(hero, i)
-      assert.equal(cast(sim, hero, i, 2, 0), true, skill.name)
-      assert.equal(cast(sim, hero, i, 2, 0), false, skill.name)
+      assert.equal(castFirst(sim, hero, i), true, skill.name)
       assert.equal(preview, skill.cd * (i < 4 ? 0.75 : 1))
-      assert.equal(preview, skill.charges ? hero.recharge : hero.cd[i])
       assert.equal(hero.mana, before - skill.mana)
       const events = sim.events.filter((e) => e.kind === 'cast')
       assert.equal(events.length, 1)
       const { x, y, tx, ty, src, skill: index } = events[0]
       assert.deepEqual([x, y, src, index], [60, 60, hero.id, i])
       assert.ok(Math.hypot(tx - x, ty - y) <= skill.range + 1e-8, skill.name)
+      // 借渡 uniquely opens 归元 immediately, before either a hit or a simulation tick.
+      const selfShield = type === 6 && i === 3
+      if (selfShield) {
+        assert.equal(manaCost(hero, i), 25)
+        assert.equal(cast(sim, hero, i), true)
+        assert.equal(hero.buffs.omnivamp, 4)
+      }
+      assert.equal(castFirst(sim, hero, i), false, skill.name)
+      assert.equal(preview, skill.charges ? hero.recharge : hero.cd[i])
+      assert.equal(hero.mana, before - skill.mana - (selfShield ? 25 : 0))
+      assert.equal(sim.events.filter((e) => e.kind === 'cast').length, selfShield ? 2 : 1)
       if (i === 4) assert.equal(hero.x, 62)
       if (i === 5) assert.ok(hero.speed > def.speed)
       if (i >= 4) continue
       advance(24)
-      if ((type === 3 && i === 1) || (type === 4 && i === 3)) assert.ok(hero.shield > 0)
+      if ((type === 3 && i === 1) || (type === 4 && i === 3) || selfShield) assert.ok(hero.shield > 0)
       else if (skill.charges) {
         assert.equal(hero.charges, 2)
         assert.equal(sim.units.filter((u) => u.kind === 'keg' && u.owner === hero.id).length, 1)
@@ -394,6 +415,15 @@ test('hero-specific passives trigger only on the correct attacks', () => {
       sim.input(hero.id, { stop: true })
       advance(50)
       assert.equal(foe.maxHp - foe.hp, hero.atk + 50)
+    } else if (type === 6) {
+      hero.mana = 100
+      passive(sim, hero, foe)
+      assert.equal(hero.mana, 100)
+      assert.ok(cast(sim, hero, 3))
+      for (const expected of [70, 80, 80]) {
+        passive(sim, hero, foe)
+        assert.equal(hero.mana, expected)
+      }
     } else {
       for (let n = 0; n < 2; n++) passive(sim, hero, foe)
       assert.deepEqual([foe.hp, hero.shield, ally.hp], [foe.maxHp, 0, 50])

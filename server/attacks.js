@@ -62,7 +62,7 @@ export function advanceAttack(sim, hero) {
       if (red) sim.slow(target, 0.17, 1.2)
       if (lifesteal) sim.heal(hero, hero, dealt * lifesteal)
     }
-    passive(sim, hero, target)
+    passive(sim, hero, target, dealt)
   }
   if (flight) sim.after(flight, hit)
   else hit()

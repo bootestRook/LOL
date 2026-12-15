@@ -1,8 +1,8 @@
 import * as T from 'three'
 import { createStage } from './stage.js'
-import { inside, smartAim, spellTarget, destination } from '../shared/aim.js'
+import { inside, smartAim, spellTarget, destination, kickLanding } from '../shared/aim.js'
 import { brushAt, map } from '../shared/map.js'
-import { castTime, skillFor } from '../shared/data.js'
+import { castTime, heroes, skillFor } from '../shared/data.js'
 import { createUnit } from './units.js'
 import { createHero } from './heroes.js'
 import { createEffects } from './fx.js'
@@ -98,6 +98,11 @@ function indicators(scene, actors) {
   const attackArea = disc(0, 0.99, 0x50e8ff, 0.12)
   const radius = disc(0.992, 1, 0x90edff, 0.96)
   const reach = disc(0.995, 1, 0x85ffce, 0.63)
+  const jumpRange = disc(0.991, 1, 0xffde83, 0.86)
+  const tideRim = disc(0.83, 1, 0x053e60, 0.85)
+  const tideMark = disc(0.86, 0.97, 0x68fffb, 1)
+  tideMark.rotation.y = Math.PI / 2
+  tideMark.renderOrder = 3
   const target = disc(0.96, 1, 0xffffff, 0.96)
   const fill = disc(0, 0.965, 0x00dfff, 0.29)
   const dangers = Array.from({ length: 4 }, () => disc(0.991, 1, 0xfa5539, 0.83))
@@ -119,10 +124,24 @@ function indicators(scene, actors) {
   )
   arrowMesh.renderOrder = 3
   draw.add(arrowMesh)
+  // The kick path may cross brush and other spells. Keep its edge readable
+  // above those effects without painting over the heroes in its path.
+  const kickEdge = new T.Line(
+    new T.BufferGeometry().setFromPoints(arrow.getPoints().slice(1)).rotateX(-Math.PI / 2),
+    new T.LineBasicMaterial({ color: 0xc5ffff, depthTest: false, depthWrite: false, transparent: true, opacity: 0.94 }),
+  )
+  kickEdge.renderOrder = 16
+  arrowMesh.add(kickEdge)
   function show(obj, p, r) {
     obj.visible = true
     obj.position.set(p.x, 0.105, p.y)
     obj.scale.setScalar(r)
+  }
+  function arrowFrom(start, end, width) {
+    const dx = end.x - start.x, dy = end.y - start.y
+    show(arrowMesh, start, 1)
+    arrowMesh.scale.set(width, 1, Math.hypot(dx, dy))
+    arrowMesh.rotation.y = -Math.atan2(dy, dx) - Math.PI / 2
   }
   function update(me, units, aim, click, orderTarget, t, selection, hover, elapsed) {
     for (const obj of draw.children) obj.visible = false
@@ -168,6 +187,12 @@ function indicators(scene, actors) {
     highlight(flashing && actors.get(flashing.id))
     let n = 0
     for (const u of units) {
+      if (u.id === me.qTarget && me.recast[0]) {
+        const size = u.r + 0.57
+        show(tideRim, u, size)
+        show(tideMark, u, size)
+        tideMark.geometry.setDrawRange(0, Math.ceil(96 * clamp((me.recast[0] - elapsed) / 3, 0, 1)) * 6)
+      }
       // Attack confirmation is a single pulse. Neither a prior inspection nor
       // a stationary cursor should leave another ring beneath the same target.
       const attacking = u.id === orderTarget || u.id === flashing?.id
@@ -197,46 +222,59 @@ function indicators(scene, actors) {
       if (!p) return
       for (const obj of [radius, target, fill]) obj.material.color.set(aim.cancel ? 0xff816f : 0x62ffbb)
       show(radius, me, ward.range)
+      // The outer 0.4 m of placement range requires a step before the jump.
+      if (me.type === 6 && me.ranks[3] && !me.recast[3]) {
+        const jump = skillFor(me, 3).range
+        show(jumpRange, me, jump)
+        if (!aim.cancel && Math.hypot(p.x - me.x, p.y - me.y) > jump) {
+          for (const obj of [target, fill]) obj.material.color.set(0xffbd55)
+        }
+      }
       show(reach, p, ward.radius)
       show(target, p, 0.58)
       show(fill, p, 0.56)
       return
     }
     const s = skillFor(me, aim.skill)
+    kickEdge.visible = !!s.kickRadius
     let victim
     if (s.target) {
       const point = aim.ground ?? (aim.x || aim.y ? { x: me.x + aim.x, y: me.y + aim.y } : null)
-      victim = spellTarget(units, me, s, (u) => !u.hidden, point)
+      victim = spellTarget(units, me, s, (u) => !u.hidden, point, aim.wards)
     }
-    const color = aim.cancel || (s.target && !victim) ? 0xff6552
+    const follow = me.type === 6 && aim.skill === 0 && s.second
+    if (follow) victim = units.find(u => u.id === me.qTarget)
+    const tooFar = follow && victim && Math.hypot(victim.x - me.x, victim.y - me.y) > s.range
+    const color = aim.cancel || tooFar || (s.target && !victim) ? 0xff6552
       : victim && !inside(victim, me, s.range) ? 0xffbd55 : 0x4ee9ff
     for (const obj of [arrowMesh, fill, radius, target]) obj.material.color.set(color)
     const direction = aim.ground || aim.x || aim.y || s.mode === 'self'
       ? aim
       : smartAim(units, me, aim.skill, s, (u) => !u.hidden)
     const end = victim ?? destination(me, s, direction.x, direction.y)
-    const angle = Math.atan2(end.y - me.y, end.x - me.x)
     if (s.range && !s.global) show(radius, me, s.range)
+    if (follow) {
+      if (victim) arrowFrom(me, victim, 0.45)
+      return
+    }
     if (s.mode === 'circle' || s.mode === 'self' || (me.type === 1 && s.mode === 'dash')) {
       const p = s.mode === 'circle' ? end : me
       show(fill, p, s.radius)
       show(target, p, s.radius)
+      if (victim && s.kickRadius) arrowFrom(victim, kickLanding(me, victim), s.kickRadius)
+      if (victim && s.target === 'ally' && victim.id !== me.id) arrowFrom(me, victim, 0.32)
       if (me.type === 5 && aim.skill === 1 && !aim.cancel) return { ...p, owner: me.id }
     }
     if (s.mode === 'dash' || s.mode === 'line') {
-      show(arrowMesh, me, 1)
-      arrowMesh.scale.set(
-        me.type === 1 && s.mode === 'dash' ? 0.78 : s.radius,
-        1,
-        Math.hypot(end.x - me.x, end.y - me.y),
-      )
-      arrowMesh.rotation.y = -angle - Math.PI / 2
+      arrowFrom(me, end, me.type === 1 && s.mode === 'dash' ? 0.78 : s.radius)
     }
   }
   return {
     update,
     dispose() {
       highlight(null)
+      kickEdge.geometry.dispose()
+      kickEdge.material.dispose()
       for (const obj of draw.children) obj.geometry.dispose()
       for (const m of materials) m.dispose()
     },
@@ -339,13 +377,13 @@ export function createWorld(field, canvas, id, settings) {
       if (u.hidden) continue
       latest.set(u.id, u)
       const prev = previous.get(u.id)
-      if (u.windup && !prev?.windup) {
+      if ((u.windup && !prev?.windup) || (u.airborne && !prev?.airborne)) {
         const m = motions.get(u.id)
         if (m) delete m.start
       }
       const interpolate = prev?.hp && u.hp && gap < 140 && !fixed(u) && !blinks.has(u.id) &&
         Math.hypot(u.x - prev.x, u.y - prev.y) < 9
-      samples.push({ from: interpolate ? prev : u, to: u, unit: interpolate || u.kind === 'hero' ? { ...u } : u })
+      samples.push({ from: interpolate ? prev : u, to: u, unit: interpolate || u.airborne || u.kind === 'hero' ? { ...u } : u })
       if (u.id === id && !interpolate) lastPlayer = null
     }
     for (const e of s.events) {
@@ -354,14 +392,23 @@ export function createWorld(field, canvas, id, settings) {
       fx.event(e, s.units, s.time)
       labels.event(e)
       if (e.kind === 'cast' || e.kind === 'attack') {
+        const caster = latest.get(e.src)
+        if (caster?.airborne) continue
         const a = motions.get(e.src) || {}
-        // Utility spells keep the current swing. Poses 4/5 represent blink
-        // and utility animations, independent of which key was used.
-        if (e.spell && e.spell !== 'flash' && (latest.get(e.src)?.windup || s.time - a.start < a.duration)) continue
+        // Instant spells may move the caster through the release frame, when
+        // the snapshot's cast lock has already expired. Preserve that pose.
+        if (e.spell && a.windup && s.time - a.start <= a.windup + 1e-7) continue
+        if (e.spell && e.spell !== 'flash' && (caster?.windup || s.time - a.start < a.duration)) continue
         a.start = s.time
         a.skill = e.spell ? (e.spell === 'flash' ? 4 : 5) : e.skill ?? -1
+        a.second = !!e.second
+        const base = e.kind === 'cast' && !e.spell ? heroes[e.type].skills[e.skill] : null
+        a.windup = (a.second ? base.recast : base)?.windup
         a.released = e.flight != null
-        a.duration = e.kind === 'cast' ? (castTime(e.type, e.skill) || 0.1) / contact : a.released ? 0.22 : 0.35
+        a.duration = e.kind === 'cast' ? (castTime(e.type, e.skill, a.second) || 0.1) / contact : a.released ? 0.22 : 0.35
+        if (e.type === 6 && ((a.skill === 0 && a.second) || (a.skill === 3 && !a.second))) {
+          a.duration = Math.max(0.4, Math.hypot(e.tx - e.x, e.ty - e.y) / 15 + 0.1)
+        }
         motions.set(e.src, a)
         if (e.kind === 'cast' && e.src === id && e.skill === 2) shake = 0.18
       }
@@ -392,7 +439,9 @@ export function createWorld(field, canvas, id, settings) {
     display = []
     let me
     for (const { from, to, unit } of samples) {
-      if (unit.id === id && Math.hypot(to.x - from.x, to.y - from.y) < 0.6) {
+      const forced = from.dashing || to.dashing || from.airborne || to.airborne ||
+        (to.castLock && motions.get(unit.id)?.windup)
+      if (unit.id === id && !forced && Math.hypot(to.x - from.x, to.y - from.y) < 0.6) {
         const p = playerMotion(lastPlayer, to, order, dt, age)
         unit.x = p.x
         unit.y = p.y
@@ -405,6 +454,10 @@ export function createWorld(field, canvas, id, settings) {
       } else if (from !== to) {
         unit.x = from.x + (to.x - from.x) * weight
         unit.y = from.y + (to.y - from.y) * weight
+      }
+      if (unit.airborne) {
+        const fall = clamp(unit.airborne - 0.05 * weight, 0, 1)
+        unit.lift = 6.4 * fall * (1 - fall)
       }
       // Show cover based on our position only. An unseen enemy ward must not
       // change the appearance of our hero or report itself through the HUD.
@@ -450,9 +503,9 @@ export function createWorld(field, canvas, id, settings) {
       const m = motions.get(u.id)
       const acting = u.windup || (m?.start && combatTime - m.start < 0.1)
       a.yaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-dt * (acting ? 60 : 25)))
-      a.root.position.set(px, 0, py)
+      a.root.position.set(px, u.lift || 0, py)
       if (!fixed(u)) a.root.rotation.y = a.yaw
-      const running = !u.windup && t - a.lastMove < 0.085
+      const running = !u.windup && !u.airborne && !u.dashing && t - a.lastMove < 0.085
       let attack = 1
       if (u.windup) {
         attack = contact * clamp(1 - (u.windup - elapsed) / u.windupTotal, 0, 1)
@@ -467,6 +520,7 @@ export function createWorld(field, canvas, id, settings) {
         moving: running,
         attack,
         skill: u.windup ? -1 : m?.skill ?? -1,
+        second: !u.windup && m?.second,
         hit: m?.hit ? clamp(1 - (combatTime - m.hit) / 0.18, 0, 1) : 0,
         dead: false,
         unit: u,

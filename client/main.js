@@ -367,10 +367,14 @@ function details(i, spells = mySeat()?.spells ?? defaultSpells) {
         const attrs = k === 'p' ? ['被动'] : [skillKeys[k], (spell.charges ? '充能 ' : '') + cooldownRange(spell, k) + ' 秒']
         if (spell.mana) {
           const mana = spell.manaPerRank ? `${spell.mana} → ${spell.mana + 4 * spell.manaPerRank}` : spell.mana
-          attrs.push(mana + ' 法力')
+          attrs.push(mana + (h.energy ? ' 能量' : ' 法力'))
         }
         if (k === 2) attrs.push('6 级可学习')
-        return `<div><img src="${skillArt(i, k, spells)}" alt=""><section><b>${spell.name}</b><small>${attrs.join('　')}</small><p>${spell.desc}</p></section></div>`
+        const first = `<div><img src="${skillArt(i, k, spells)}" alt=""><section><b>${spell.name}</b><small>${attrs.join('　')}</small><p>${spell.desc}</p></section></div>`
+        const second = spell.recast
+        if (!second) return first
+        return first + `<div class="spell-recast"><img src="${skillArt(i, k + 'b')}" alt="">
+          <section><b>${second.name}</b><small>${skillKeys[k]} 二段　3 秒内　${second.mana} 能量</small><p>${second.desc}</p></section></div>`
       })
       .join('')}</div>`,
     null,
@@ -385,7 +389,7 @@ function help() {
  <h3>天镜峡谷</h3><p>${timeText(firstWaveAt)} 首波出兵，之后每 ${waveInterval} 秒一波。护送兵线依次摧毁一路三座防御塔，再攻破敌方主晶。推掉高地塔后，该路会派出超级兵。补刀获取额外金币，草丛可以藏身。争夺河道两侧的苍龙和山岳巨灵，为全队取得增益。</p>
  <h3>移动与攻击</h3><p>右键地面移动，左键查看单位。右键敌人或按 A 后左键点敌人，追击并普攻指定目标。按 A 后左键点地面，从射程内选择离点击位置最近的可见敌人。没有目标时向落点移动。X 直接攻击移动。S 停止，H 原地警戒，B 回城。P 打开商店，在泉水或阵亡时可以买卖装备。按住 Tab 查看战绩。</p>
  <h3>草丛与视野</h3><p>敌方小兵盯上你时，血条上方会亮起橙色标记。走进敌方看不到的草丛可以甩掉追兵。绿色草叶表示身处草中。敌人跟进、在草里放灯或有防御塔视野时，仍能看到你。在草里主动普攻会短暂暴露出手位置。</p>
- <h3>技能与加点</h3><p>点击技能上方的加号，或按 Alt 加 Q、W、E、R 升级。6 级可学大招。D、F 使用选将时配置的召唤师技能，4 放置观星灯。在设置的「施法」页可逐键选择智能施法或普通施法。智能施法默认按键即放，普通施法用左键确认。按住 Shift 和技能键预览范围，松开技能键施放，右键或 Esc 取消。</p>
+ <h3>技能与加点</h3><p>点击技能上方的加号，或按 Ctrl 加 Q、W、E、R 升级。6 级可学大招。按 Alt 加技能键可将友方指向技能直接施放给自己，例如沧律的 Alt + W。D、F 使用选将时配置的召唤师技能，4 放置观星灯。在设置的「施法」页可逐键选择智能施法或普通施法。智能施法默认按键即放，普通施法用左键确认。按住 Shift 和技能键预览范围，松开技能键施放，右键或 Esc 取消。</p>
  <h3>鼠标与镜头</h3><p>电脑开局自动锁定鼠标。连按两次 Esc 解锁，按 F8 重新锁定。点齿轮调整鼠标与方向键速度。按 Y 切换自由镜头和锁定镜头，按住空格跟随自己。自由镜头可用屏幕边缘、方向键或中键拖动平移。滚轮缩放，左键拖动小地图查看，右键前往。G 后左键发信号。</p>
  <h3>触屏</h3><p>横屏游玩。左侧摇杆移动，右侧按住普攻。轻点技能自动瞄准，拖动再松手施放，拖至叉号取消。触屏默认自动加点，可在设置中关闭。</p>
  ${import.meta.offline ? '' : '<h3>局域网</h3><p>房主创建房间后可邀请同一网络的玩家扫码加入。点击空位换队。空位不参战，对局中掉线由电脑暂时接管。</p>'}</div>`,

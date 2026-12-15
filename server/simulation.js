@@ -1,10 +1,12 @@
 import { map, move, brushAt, pathfind } from '../shared/map.js'
 import { heroes, items, recommend, canLearn, salePrice, firstWaveAt, waveInterval, castBuffer, castTime, defaultSpells, skillFor, manaCost, upgradeCost, upgrades } from '../shared/data.js'
-import { canAttack, canTargetSpell, inside, spellTarget } from '../shared/aim.js'
+import { canAttack, canTargetSpell, inside } from '../shared/aim.js'
 import { learnKeg, tickArtisan, tickKegs } from './lanterns.js'
 import { waveStats, laneTroops } from './waves.js'
 import { brushReveal, visionRadius, ward, wardLocation } from '../shared/vision.js'
-import { cast } from './abilities.js'
+import { cast, resolveTarget } from './abilities.js'
+import { initTide, resetTide, tickTide } from './tide.js'
+import { tickKicks } from './kick.js'
 import { advanceAttack, beginAttack, cancelAttack } from './attacks.js'
 import { think, decisionFrames } from './bots.js'
 
@@ -43,9 +45,10 @@ const learnOrder = [
   [0, 3, 1],
   [0, 1, 3],
   [0, 1, 3],
+  [0, 1, 3],
 ]
 const defaultPriority = [2, 0, 1, 3]
-const priorityOrder = [defaultPriority, [2, 0, 3, 1], defaultPriority, defaultPriority, [2, 1, 0, 3], defaultPriority]
+const priorityOrder = [defaultPriority, [2, 0, 3, 1], defaultPriority, defaultPriority, [2, 1, 0, 3], defaultPriority, [2, 0, 3, 1]]
 
 function learn(h, index) {
   if (!canLearn(h, index)) return
@@ -75,14 +78,15 @@ function spawnPoint(id) {
 function recalculate(h) {
   const def = heroes[h.type]
   const stats = (key) => h.items.reduce((total, i) => total + (items[i][key] || 0), 0)
-  const baseHP = def.hp * (1 + 0.062 * (h.level - 1)) + stats('hp')
-  const newMax = Math.round(baseHP * (h.buffs.titan ? 1.12 : 1))
+  const baseHP = def.hp * (1 + 0.062 * (h.level - 1))
+  h.baseHp = Math.round(baseHP)
+  const newMax = Math.round((baseHP + stats('hp')) * (h.buffs.titan ? 1.12 : 1))
   if (h.hp > 0) h.hp = Math.max(1, Math.min(newMax, h.hp + Math.max(0, newMax - h.maxHp)))
   h.maxHp = newMax
-  const maxMana = def.mana + 22 * (h.level - 1) + stats('mana')
+  const maxMana = def.energy ? def.mana : def.mana + 22 * (h.level - 1) + stats('mana')
   h.mana = Math.min(maxMana, h.mana + Math.max(0, maxMana - h.maxMana))
   h.maxMana = maxMana
-  h.manaRegen = def.manaRegen + 0.16 * (h.level - 1) + (h.buffs.blue ? 6 : 0)
+  h.manaRegen = def.energy ? def.manaRegen : def.manaRegen + 0.16 * (h.level - 1) + (h.buffs.blue ? 6 : 0)
   const base = def.atk * (1 + 0.06 * (h.level - 1))
   h.baseAtk = Math.round(base)
   h.crit = stats('crit')
@@ -91,7 +95,8 @@ function recalculate(h) {
   const atk = base + stats('atk')
   h.atk = Math.round(atk * (h.buffs.dragon ? 1.1 : 1) * (h.buffs.red ? 1.1 : 1))
   h.speed = (def.speed + stats('speed') + (h.buffs.blue ? 0.5 : 0)) * (1 + h._haste)
-  h.interval = def.interval / (1 + stats('haste') + 0.012 * (h.level - 1))
+  h._attackSpeed = stats('haste') + 0.012 * (h.level - 1)
+  h.interval = def.interval / (1 + h._attackSpeed + (h.flurry ? 0.4 : 0))
   h.cdr = Math.min(0.4, stats('cdr') + (h.buffs.blue ? 0.15 : 0))
   h.armor = stats('armor')
   h.lifesteal = stats('lifesteal')
@@ -136,6 +141,7 @@ export class Simulation {
     this.reveals = []
     this.byId = new Map()
     this.timers = []
+    this.kicks = []
     this.eventId = 0
     // Reserve every seat ID, including gaps, for the lifetime of this match.
     this.unitId = seats.length
@@ -200,6 +206,7 @@ export class Simulation {
       if (type === 5) Object.assign(h, {
         charges: 0, recharge: 0, burnCd: 0, silver: 0, upgrades: upgrades.map(() => false),
       })
+      if (type === 6) initTide(h)
       recalculate(h)
       train(h)
       this.heroes.push(h)
@@ -247,6 +254,8 @@ export class Simulation {
       attackCd: 0,
       target: null,
       stun: 0,
+      airborne: 0,
+      root: 0,
       shield: 0,
       _shieldTime: 0,
       _slow: 0,
@@ -389,7 +398,7 @@ export class Simulation {
     if (data.attack === false) cmd.target = null
     if (hasPriority) cmd.priority = data.priority
     const point = data.ward
-    if (!h.wardCd && Number.isFinite(point?.x) && Number.isFinite(point?.y)) {
+    if (!h.wardCd && !h.airborne && Number.isFinite(point?.x) && Number.isFinite(point?.y)) {
       cancelPursuit(cmd)
       cmd.ward = { x: point.x, y: point.y }
     }
@@ -400,6 +409,7 @@ export class Simulation {
       Number.isInteger(s.skill) &&
       s.skill >= 0 &&
       s.skill < h.cd.length &&
+      !h.airborne &&
       (!h.stun || skillFor(h, s.skill).dispel) &&
       h.cd[s.skill] <= castBuffer + 1e-7 &&
       Number.isFinite(aim.x) &&
@@ -409,10 +419,11 @@ export class Simulation {
       const limit = s.ground ? map.size * 2 : map.size
       const order = { x: clamp(aim.x, limit), y: clamp(aim.y, limit), ground: !!s.ground }
       const def = skillFor(h, s.skill)
+      order.second = !!def.second
       if (def.target && !h.bot) {
         const point = order.ground ? order : order.x || order.y ? { x: h.x + order.x, y: h.y + order.y } : null
-        const unit = s.target != null ? this.byId.get(s.target)
-          : spellTarget(this.units, h, def, u => this.visible(h.team, u), point)
+        const pending = cmd.ward && { id: h.id, ...wardLocation(h, cmd.ward) }
+        const unit = resolveTarget(this, h, def, s.target, point, pending)
         if (!canTargetSpell(h, def, unit) || !this.visible(h.team, unit)) return
         if ((s.skill < 4 && !h.ranks[s.skill]) || h.mana < manaCost(h, s.skill)) return
         order.target = unit.id
@@ -470,6 +481,8 @@ export class Simulation {
   visible(team, unit) {
     if (!unit || unit.hp <= 0) return false
     if (team === unit.team || structure(unit)) return true
+    if (this.heroes.some(h => h.team === team && h.type === 6 &&
+      (h.qTarget === unit.id || h._echo.includes(unit)))) return true
     return this.inSight(team, unit)
   }
 
@@ -481,7 +494,8 @@ export class Simulation {
 
   slow(unit, fraction, duration) {
     if (!unit.hp || structure(unit) || epic(unit.type)) return
-    unit._slow = Math.max(unit._slow, fraction)
+    unit._fixedSlow = Math.max(unit._slowTime ? unit._fixedSlow : 0, fraction)
+    unit._slow = Math.max(unit._fixedSlow, unit.tideSlow || 0)
     unit._slowTime = Math.max(unit._slowTime, unit.buffs?.cleanse ? duration * 0.35 : duration)
   }
 
@@ -561,12 +575,16 @@ export class Simulation {
     if (target.kind === 'hero') {
       cancelAttack(target)
       target._castLock = 0
+      target._windup = null
+      if (target.type === 6) resetTide(target)
       target._bladeUntil = 0
       target._life++
       target.d++
       target.respawn = Math.min(31, 5 + target.level + Math.floor(this.time / 44))
+      if (target._landingAt > this.time) target.respawn += target._landingAt - this.time
       target._input = freshInput()
       target.recall = target.shield = target.stun = target._slowTime = target._slow = 0
+      target.root = target.tideSlow = 0
       target._haste = target._hasteTime = 0
       target.target = null
       delete target.buffs.blue
@@ -739,7 +757,6 @@ export class Simulation {
         recalculate(h)
       }
     }
-    for (let i = 0; i < h.cd.length; i++) h.cd[i] = remaining(h.cd[i], dt)
     if (h.type === 5) tickArtisan(h, dt)
     h._castLock = remaining(h._castLock, dt)
     h.wardCd = remaining(h.wardCd, dt)
@@ -769,10 +786,15 @@ export class Simulation {
       }
       return
     }
-    h.mana = Math.min(h.maxMana, h.mana + (inFountain(h) ? h.maxMana * 0.35 : h.manaRegen) * dt)
+    const fountain = inFountain(h) && !heroes[h.type].energy
+    h.mana = Math.min(h.maxMana, h.mana + (fountain ? h.maxMana * 0.35 : h.manaRegen) * dt)
+    if (h.airborne) {
+      cmd.recall = false
+      return
+    }
     if (h.bot && (this.frame - h.id) % decisionFrames[h.difficulty] === 0) this.input(h.id, think(this, h))
     const { priority, casts, ward: location } = cmd
-    if (cmd.recall && !h.recall && !h.stun) h.recall = 4
+    if (cmd.recall && !h.recall && !h.stun && !h.root && !h._dash && !h._windup) h.recall = 4
     cmd.recall = false
     cmd.ward = null
     if (location && !h.wardCd && !h.stun) {
@@ -813,47 +835,12 @@ export class Simulation {
     const ready = !h.attackCd && chosen?.hp && !chosen.locked && near(h, chosen, h.range + chosen.r + rangeTolerance)
     // Cast recovery reserves the next attack, never a ground move. A movement
     // order can already turn the hero while the released effect travels.
-    if (moving && !h._swing && !ready) {
+    if (moving && !h._swing && !ready && !h._dash && !h.root && !h._windup) {
       const distance = (dt * h.speed * (1 - h._slow)) / Math.max(1, Math.hypot(x, y))
       this.walk(h, x * distance, y * distance)
     }
-    for (const [skill, aim] of casts) {
-      // Check the original unit even during cooldown buffering. Losing sight
-      // ends this order permanently, without walking to its last known point.
-      if (aim.target != null) {
-        const unit = this.byId.get(aim.target)
-        const def = skillFor(h, skill)
-        if (!canTargetSpell(h, def, unit) || !this.visible(h.team, unit) || h.mana < manaCost(h, skill)) {
-          casts.delete(skill)
-          continue
-        }
-        if (aim.chase && !inside(unit, h, def.range)) {
-          const step = pathfind(h, unit, h.r)[0]
-          if (!step) {
-            casts.delete(skill)
-            continue
-          }
-          this.approach(h, step, dt)
-          if (!inside(unit, h, def.range)) return
-        }
-      }
-      if (h.cd[skill] > 0 || (skill < 4 && h._castLock)) continue
-      casts.delete(skill)
-      h.target = aimTarget
-      // A cursor pins a world point. Resolve its direction after movement and
-      // any earlier dash. Stick gestures and bot requests are relative.
-      const dx = aim.ground ? aim.x - h.x : aim.x
-      const dy = aim.ground ? aim.y - h.y : aim.y
-      const success = cast(this, h, skill, dx, dy, !aim.ground, aim.target)
-      h.target = null
-      if (!success) continue
-      // Only a movement summoner spell interrupts a basic attack.
-      if (skill >= 4 && !skillFor(h, skill).blink) break
-      cancelAttack(h)
-      if (skill < 4) h._castLock = castTime(h.type, skill)
-      return
-    }
-    if (h._castLock) return
+    if (this.castOrders(h, dt, aimTarget)) return
+    if (h._castLock || h._dash || h._windup) return
     if (h._swing && advanceAttack(this, h)) return
     if (!attacking) return
     if (!h.attackCd) cmd.tapUntil = 0
@@ -864,7 +851,55 @@ export class Simulation {
     const target = this.heroTarget(h, priority, !moving)
     if (!target) return
     if (near(h, target, h.range + target.r)) beginAttack(this, h, target)
-    else this.approach(h, target, dt)
+    else if (!h.root) this.approach(h, target, dt)
+  }
+
+  castOrders(h, dt, aimTarget) {
+    const { casts } = h._input
+    for (const [skill, aim] of casts) {
+      const def = skillFor(h, skill)
+      if (aim.second !== !!def.second) {
+        casts.delete(skill)
+        continue
+      }
+      if (skill < 4 && (h._castLock || h._windup)) continue
+      if (h._dash && skill < 4 && !def.second && def.target !== 'ally') continue
+      // Check the original unit even during cooldown buffering. Losing sight
+      // ends this order permanently, without walking to its last known point.
+      if (aim.target != null) {
+        const unit = resolveTarget(this, h, def, aim.target)
+        if (!canTargetSpell(h, def, unit) || !this.visible(h.team, unit) || h.mana < manaCost(h, skill)) {
+          casts.delete(skill)
+          continue
+        }
+        if (aim.chase && !inside(unit, h, def.range)) {
+          if (h.root || h._dash || h._windup) continue
+          const step = pathfind(h, unit, h.r)[0]
+          if (!step) {
+            casts.delete(skill)
+            continue
+          }
+          this.approach(h, step, dt)
+          if (!inside(unit, h, def.range)) return true
+        }
+      }
+      if (h.cd[skill] > 0) continue
+      casts.delete(skill)
+      h.target = aimTarget
+      // A cursor pins a world point. Resolve its direction after movement and
+      // any earlier dash. Stick gestures and bot requests are relative.
+      const dx = aim.ground ? aim.x - h.x : aim.x
+      const dy = aim.ground ? aim.y - h.y : aim.y
+      const success = cast(this, h, skill, dx, dy, !aim.ground, aim.target)
+      h.target = null
+      if (!success) continue
+      // Only a movement summoner spell interrupts a basic attack.
+      if (skill >= 4 && !def.blink) return false
+      cancelAttack(h)
+      if (skill < 4) h._castLock = castTime(h.type, skill, def.second)
+      return true
+    }
+    return false
   }
 
   updateMonster(u, dt) {
@@ -962,7 +997,7 @@ export class Simulation {
     let dx = 0,
       dy = 0
     for (const other of this.units) {
-      if (!other.hp || other === u || (!structure(other) && other.kind !== u.kind)) continue
+      if (!other.hp || other === u || other.airborne || other._dash || (!structure(other) && other.kind !== u.kind)) continue
       const building = structure(other)
       if (!building && (u.buffs?.ghost || other.buffs?.ghost)) continue
       const r = (u.r + other.r) * (building ? 0.92 : 0.86)
@@ -999,16 +1034,32 @@ export class Simulation {
         if (!u.ward.remaining) u.ward = null
       }
       u.stun = remaining(u.stun, dt)
+      u.airborne = remaining(u.airborne, dt)
       u._shieldTime = remaining(u._shieldTime, dt)
       u._slowTime = remaining(u._slowTime, dt)
       if (!u._shieldTime) u.shield = 0
-      if (!u._slowTime) u._slow = 0
+      if (u.tideSlow) u.tideSlow = remaining(u.tideSlow, dt * u._decay)
+      u._slow = Math.max(u._slowTime ? u._fixedSlow : 0, u.tideSlow || 0)
+    }
+    tickKicks(this, dt)
+    for (const h of this.heroes) {
+      for (let i = 0; i < h.cd.length; i++) h.cd[i] = remaining(h.cd[i], dt)
+      if (h.type === 6 && h.hp) tickTide(this, h, dt)
     }
     tickKegs(this)
     for (let i = this.timers.length - 1; i >= 0; i--) {
       if (this.timers[i].time > this.time + 1e-7) continue
       const [task] = this.timers.splice(i, 1)
       task.callback()
+    }
+    // The release frame belongs to both casts. Consume instant orders while
+    // the windup still holds the hero, then free the slot for a buffered cast.
+    for (const h of this.heroes) {
+      if (!h._windup || h._windup.until > this.time + 1e-7) continue
+      if (!h.airborne && h._input.casts.size) this.castOrders(h, dt, h._input.target)
+      const { release } = h._windup
+      h._windup = null
+      release()
     }
     for (const s of this.structures) if (s.hp) this.updateTower(s)
     // Alternate which side acts first so mirrored fights aren't always awarded to blue.
@@ -1025,14 +1076,15 @@ export class Simulation {
         h.hp = Math.min(h.maxHp, h.hp + Math.ceil(h.maxHp * 0.0025))
       }
     }
+    for (const h of this.heroes) if (h.root) h.root = Math.max(0, round(h._rootUntil - this.time))
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[reverse ? this.units.length - 1 - i : i]
-      if (!u.hp) continue
+      if (!u.hp || u.airborne) continue
       if (u.kind === 'minion') this.updateMinion(u, dt)
       if (u.kind === 'monster' && !u.stun) this.updateMonster(u, dt)
     }
     this.units = this.units.filter((u) => {
-      if (u.hp && !structure(u) && u.kind !== 'keg' && !u.recall) this.separate(u)
+      if (u.hp && !structure(u) && u.kind !== 'keg' && !u.recall && !u.airborne && !u._dash && !u.root) this.separate(u)
       if (u.hp || u.kind === 'hero') return true
       this.byId.delete(u.id)
       return false
@@ -1062,11 +1114,19 @@ export class Simulation {
         lane: u.lane,
         tier: u.tier,
         locked: u.locked,
+        airborne: !hidden && u.airborne ? round(u.airborne) : undefined,
+        root: !hidden && u.root ? round(u.root) : undefined,
+        tideMark: !hidden ? u.tideMark : undefined,
+        tideSlow: !hidden && u.tideSlow ? round(u.tideSlow) : undefined,
       }
       if (u.kind === 'keg') {
         Object.assign(state, { owner: u.owner, born: u.born, decay: u.decay, nextDecay: u.nextDecay, expires: u.expires })
       }
       if (u.kind === 'hero') {
+        if (u.type === 6) Object.assign(state, {
+          recast: u.recast.map(round), qTarget: hidden ? null : u.qTarget, dashing: !hidden && !!u._dash,
+          flurry: u.flurry, flurryTime: round(u.flurryTime),
+        })
         if (u.type === 5) Object.assign(state, {
           charges: u.charges, recharge: round(u.recharge), burnCd: round(u.burnCd),
           silver: u.silver, upgrades: u.upgrades.slice(),
@@ -1122,7 +1182,7 @@ export class Simulation {
         if (['kill', 'boss', 'tower', 'rain', 'sun'].includes(e.kind)) return true
         if (e.kind === 'cast' && e.type === 5 && e.skill === 2) return true
         // Damage coordinates belong to the victim, even for our own projectiles.
-        if (e.kind === 'damage' || e.kind === 'death') return this.inSight(team, e)
+        if (e.kind === 'damage' || e.kind === 'death') return this.inSight(team, e) || this.visible(team, this.byId.get(e.target))
         if (e.team === team) return true
         if (e.kind === 'buy' || e.kind === 'sell') return false
         // A neutral camp may still be fighting an enemy hidden from this team.

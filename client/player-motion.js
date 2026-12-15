@@ -4,7 +4,7 @@ import { move } from '../shared/map.js'
 // Only the displayed position is predicted. Range checks, spells and collision
 // outcomes always use the simulation's position.
 export function playerMotion(last, me, command, dt, age) {
-  if (!last || !me.hp || me.stun || me.recall || age > 0.12) return me
+  if (!last || !me.hp || me.stun || me.root || me.airborne || me.dashing || me.recall || age > 0.12) return me
   if (me.windup && (command.attack || !(command.x || command.y))) return me
   const speed = me.speed / Math.max(1, Math.hypot(command.x, command.y))
   const vx = command.x * speed, vy = command.y * speed

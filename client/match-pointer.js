@@ -182,7 +182,8 @@ export function createMatchPointer(root, field, settings, reset) {
       await Promise.allSettled([pointer, screen])
       if (listeners.signal.aborted || !locked()) return release()
       if (manual) toast('鼠标已锁定', 850)
-      if (document.fullscreenElement) await navigator.keyboard?.lock?.(['Escape'])
+      // Keep Ctrl + skill upgrades in the game while the match owns fullscreen.
+      if (document.fullscreenElement) await navigator.keyboard?.lock?.(['Escape', 'KeyQ', 'KeyW', 'KeyE', 'KeyR'])
     } catch {
       // When the browser retains Escape, its normal unlock gesture still works.
       if (!locked()) release()

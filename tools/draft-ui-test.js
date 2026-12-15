@@ -71,7 +71,7 @@ try {
   assert.equal(await page.locator('[data-hero]:visible').count(), 1)
   await click('[data-lane="-1"]')
   await page.selectOption('.ds-filter select', '战士')
-  assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['霁锋', '烛霄'])
+  assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['霁锋', '烛霄', '沧律'])
   await page.selectOption('.ds-filter select', '')
   const search = page.locator('.ds-filter input')
   for (const q of ['Fy', '绯', 'fei yu', 'fyu', '射手']) {
@@ -87,6 +87,15 @@ try {
     assert.ok(await page.isVisible('button[data-hero="5"]'))
   }
   await click('[data-lane="-1"]')
+  for (const q of ['沧律', 'Cl', 'cang lv', '踏潮客']) {
+    await search.fill(q)
+    assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['沧律'])
+  }
+  for (const lane of [0, 1]) {
+    await click(`[data-lane="${lane}"]`)
+    assert.ok(await page.isVisible('button[data-hero="6"]'))
+  }
+  await click('[data-lane="-1"]')
   await search.fill('xyz')
   assert.ok(await page.isVisible('.ds-grid p'))
   await search.clear()
@@ -96,6 +105,22 @@ try {
   assert.match(details, /50 → 30 法力/)
   assert.match(details, /60 → 100 法力/)
   assert.match(details, /充能 17 → 13 秒/)
+  await click('.dialog [data-action=close]')
+  await click('button[data-hero="6"]')
+  await page.waitForSelector('#splash img[src="/art/6.webp"]')
+  await shot('canglv')
+  await click('[data-details="6"]')
+  const tide = (await page.locator('.spell-list small').allTextContents()).join('\n')
+  assert.deepEqual(await page.locator('.spell-recast b').allTextContents(), ['逐浪', '归元', '缚流'])
+  assert.equal(tide.match(/50 能量/g)?.length, 3)
+  assert.equal(tide.match(/25 能量/g)?.length, 3)
+  assert.doesNotMatch(tide, /法力/)
+  await shot('canglv-skills')
+  const kick = page.locator('.spell-list > div', { hasText: '翻江' })
+  await kick.scrollIntoViewIfNeeded()
+  const box = await kick.boundingBox()
+  const dialog = await page.locator('.dialog').boundingBox()
+  assert.ok(box.y >= dialog.y && box.y + box.height <= dialog.y + dialog.height)
   await click('.dialog [data-action=close]')
   await page.selectOption('.ds-bottom select', '3')
   await click('button[data-hero="1"]')

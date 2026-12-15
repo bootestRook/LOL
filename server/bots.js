@@ -1,6 +1,8 @@
 import { map, blocked, clearLine, pathfind } from '../shared/map.js'
+import { contact, kickLanding } from '../shared/aim.js'
 import { heroes, items, recommend, skillFor, manaCost, kegLink, upgradeCost } from '../shared/data.js'
 import { ward } from '../shared/vision.js'
+import { kickDamage } from './kick.js'
 import { shotDamage } from './lanterns.js'
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -236,6 +238,73 @@ function lanternOrder(sim, hero, target, enemies, kegs) {
     return cast(0, target)
 }
 
+function tideOrder(sim, hero, target, friends, threats, fleeing, movement, unsafe) {
+  if (hero._castLock || hero._windup || hero._dash || hero._swing) return
+  const [q, e, ult, w] = heroes[hero.type].skills
+  const cast = (skill, p = hero) => ({ cast: { skill, x: p.x - hero.x, y: p.y - hero.y } })
+  const d = target ? distance(hero, target) : Infinity
+  const champion = target?.kind === 'hero'
+  const jump = canCast(hero, 3) && !hero.recast[3] && !hero.root
+  const kick = champion && canCast(hero, 2) && !target.airborne
+  const close = kick && d <= ult.range + target.r
+  const slow = champion && hero.recast[1] && target.tideMark === hero.id && canCast(hero, 1) &&
+    d <= e.recast.radius + target.r
+  if (fleeing) {
+    if (d >= 9 && !unsafe(hero)) return
+    if (jump && hero.difficulty !== easy && (movement.x || movement.y)) {
+      const goal = toward(hero, { x: hero.x + movement.x, y: hero.y + movement.y }, w.range - 0.4)
+      const wards = sim.heroes.filter(h => h.team === hero.team && h.ward).map(h => h.ward)
+      const escape = best(friends.concat(wards), u =>
+        distance(hero, u) <= w.range && distance(u, goal) < 3 && !unsafe(u) ? distance(u, goal) : Infinity)
+      if (escape) return cast(3, escape)
+      if (!hero.wardCd && !blocked(goal.x, goal.y) && !unsafe(goal)) return { ...cast(3, goal), ward: goal }
+    }
+    if (close) return cast(2, target)
+    if (jump) return cast(3)
+    if (slow) return cast(1)
+    return
+  }
+  if (!target || structure(target)) return
+
+  const reach = hero.range + target.r
+  const marked = hero.recast[0] && hero.qTarget === target.id
+  const follow = marked && canCast(hero, 0) && d <= q.recast.range && !hero.root && !unsafe(target)
+  if (kick) {
+    // Never peel a healthy opponent away from the team without a follow-up.
+    const landing = kickLanding(hero, target)
+    const teammate = friends.some(u => u !== hero && u.kind === 'hero' && distance(u, landing) < 4)
+    const collision = threats.some(u => u !== target && contact(u, target, landing, ult.kickRadius) < Infinity)
+    const lethal = kickDamage(hero) * (hero.buffs.exhaust ? 0.65 : 1) * (1 - target.armor) >= target.hp + target.shield
+    if (close && (lethal || teammate || collision || (follow && hero.recast[0] > 1.2 && !unsafe(landing))))
+      return cast(2, target)
+
+    // Jump behind the target only if a teammate can receive the kick.
+    if (hero.difficulty === hell && jump && !hero.wardCd && d < w.range) {
+      const ally = friends.find(u => u !== hero && u.kind === 'hero' && distance(u, target) > 4 && distance(u, target) < 9)
+      if (ally) {
+        const point = toward(target, ally, -1.6)
+        if (distance(hero, point) < w.range && !blocked(point.x, point.y) && !unsafe(point))
+          return { ...cast(3, point), ward: point }
+      }
+    }
+  }
+  // Hold the second dash for the kick's landing or an escape. Never follow a
+  // different unit that intercepted the wave, even when it is still visible.
+  if (follow && target.airborne > 0.3) return
+  if (follow && (d > reach || health(target) < 0.3 || hero.recast[0] < 0.5)) return cast(0)
+  if (slow) return cast(1)
+  if (d <= reach && hero.flurry) return
+  if (!hero.recast[0] && canCast(hero, 0) && d <= q.range + target.r)
+    return cast(0, aim(sim, hero, target, q.windup + d / q.projectileSpeed))
+  if (jump && champion) {
+    const hurt = best(friends.filter(u => u.kind === 'hero' && u !== hero && distance(hero, u) <= w.range && !unsafe(u)), health)
+    if (hurt && health(hurt) < 0.5) return cast(3, hurt)
+  }
+  if (d <= reach && canCast(hero, 3) && (hero.recast[3] || target.kind !== 'minion')) return cast(3)
+  if (follow && !target.airborne) return cast(0)
+  if (!target.airborne && !hero.recast[1] && canCast(hero, 1) && d <= e.radius + target.r) return cast(1)
+}
+
 function ability(sim, hero, target, allies, fleeing, movement, unsafe) {
   const skills = heroes[hero.type].skills
   const [q, e, ult, w] = skills
@@ -264,11 +333,14 @@ function ability(sim, hero, target, allies, fleeing, movement, unsafe) {
     if (spell === 'exhaust' && health(hero) < 0.65 && !target.buffs.exhaust) return cast(slot, target)
   }
   if (flash && fleeing && (d < 7 || unsafe(hero))) {
+    // Prefer a shield jump and save Flash if it already put us out of melee reach.
+    if (hero.type === 6 && (hero._dash || hero._windup || (ready(3) && !hero.recast[3]) ||
+        (hero.shield && d > 4 && !unsafe(hero)))) return
     const dest = toward(hero, { x: hero.x + movement.x, y: hero.y + movement.y }, skillFor(hero, flash).range)
     if (!blocked(dest.x, dest.y, hero.r) && !unsafe(dest)) return cast(flash, dest)
   }
 
-  if (hero.type === 5) return
+  if (hero.type === 5 || hero.type === 6) return
   if (hero.type === 4) {
     const ally = best(allies.filter(a => distance(hero, a) < e.range), health)
     if (ready(1) && health(ally) < 0.8) return cast(1, ally)
@@ -373,7 +445,7 @@ export function think(sim, hero) {
     local,
   )
   const defending = cover && enemies.some((u) => local(u) < 12)
-  const mana = hero.mana / hero.maxMana
+  const mana = heroes[hero.type].energy ? 1 : hero.mana / hero.maxMana
   const next = builds[hero.type].find(i => !hero.items.includes(i))
   const affordable = next !== undefined && hero.items.length < 6 && hero.gold >= items[next].cost
   const upgrade = hero.type === 5 && hero.silver >= upgradeCost ? [1, 0, 2].find(i => !hero.upgrades[i]) : undefined
@@ -405,7 +477,7 @@ export function think(sim, hero) {
     brain.retreatUntil = info.ping.until
   const fleeing = brain.recover || brain.retreatUntil > sim.time
   // Fast decisions can otherwise cancel a basic attack just before its release.
-  if (hero.difficulty === hell && !fleeing && hero._swing && sim.visible(hero.team, hero._swing.target))
+  if ((hero.difficulty === hell || hero.type === 6) && !fleeing && hero._swing && sim.visible(hero.team, hero._swing.target))
     return { ...idle, attack: true, target: hero._swing.target.id }
   const tower = best(
     hostile.filter((t) => !t.locked && local(t) < 13 && !unsafe(t)),
@@ -478,6 +550,10 @@ export function think(sim, hero) {
   }
   if (!skill && hero.type === 5) {
     const action = lanternOrder(sim, hero, aimAt, enemies, kegs)
+    if (action) Object.assign(input, action)
+  }
+  if (!skill && hero.type === 6) {
+    const action = tideOrder(sim, hero, aimAt, friends, threats, fleeing, motion, unsafe)
     if (action) Object.assign(input, action)
   }
   if (aimAt) brain.lastSeen = { id: aimAt.id, x: aimAt.x, y: aimAt.y, time: sim.time }

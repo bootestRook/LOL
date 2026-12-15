@@ -12,7 +12,9 @@ $sig = Get-AuthenticodeSignature -LiteralPath $node
 if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'OpenJS Foundation') {
     throw '请检查 Node.js 程序签名'
 }
-if (!(Test-Path -LiteralPath 'dist/heroes/5.glb')) { throw '请先完成 npm run build' }
+foreach ($model in Get-ChildItem -LiteralPath 'public/heroes' -Filter '*.glb') {
+    if (!(Test-Path -LiteralPath (Join-Path 'dist/heroes' $model.Name))) { throw '请先完成 npm run build' }
+}
 $stage = Join-Path $root ('work\pack-' + [guid]::NewGuid().ToString('N').Substring(0,8))
 $app = Join-Path $stage 'app'
 $npm = Join-Path $app 'node_modules'
@@ -31,7 +33,7 @@ $launcher = [IO.File]::ReadAllText((Join-Path $root '启动云阙之战.cmd'), $
 $launcher = $launcher.Replace('node server/index.js', 'app\node.exe app\server\index.js')
 [IO.File]::WriteAllText((Join-Path $stage '启动云阙之战.cmd'),$launcher,$utf8)
 New-Item -ItemType Directory -Path 'release' -Force | Out-Null
-$file = Join-Path $root 'release\云阙之战-v2.0-网页局域网主机.zip'
+$file = Join-Path $root 'release\云阙之战-v2.0-沧律-网页局域网主机.zip'
 if (Test-Path -LiteralPath $file) { throw "已存在 $file" }
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$file,[IO.Compression.CompressionLevel]::Optimal,$false,$utf8)
 Get-Item -LiteralPath $file | Select-Object FullName,Length

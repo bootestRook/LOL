@@ -534,7 +534,52 @@ const luminous = new T.MeshBasicMaterial({ vertexColors: true })
 const coveredMetal = Object.assign(metal.clone(), { transparent: true, opacity: .54 })
 const coveredGlow = Object.assign(luminous.clone(), { transparent: true, opacity: .54 })
 
+// A pair of currents follows the forearms. Each spent charge puts out
+// one current, leaving the physical gold cuffs on the character mesh.
+function wristCurrent() {
+  const crest = sculpture()
+  for (const sign of sides) {
+    const path = []
+    for (let i = 0; i <= 22; i++) {
+      const f = i / 22, angle = f * 2.84
+      const r = .129 + .012 * Math.cos(angle * 3.3)
+      const x = sign * r * Math.cos(angle), y = sign * r * Math.sin(angle)
+      const z = .042 * Math.sin(angle * 2)
+      const colour = i > 17 ? 0xffebad : i > 11 ? 0x97fff6 : 0x20c4df
+      path.push([x, y, .013 * Math.sin(Math.PI * f * f), colour, z])
+      if (i % 6 === 2) crest.oval(x * 1.21, y * 1.21, z, .008, .008, .008, silver, 0, 5)
+    }
+    crest.sweep(silver, path, 0, .69, 6)
+  }
+  return crest.finish()
+}
+
+function tideCuffs() {
+  const root = new T.Group()
+  const geometry = cache[6] ??= wristCurrent()
+  const cuffs = sides.map(() => new T.Mesh(geometry, luminous))
+  const normal = new T.Vector3(0, 0, 1), direction = new T.Vector3()
+  root.add(...cuffs)
+  function update(t, dt, { unit, inBrush, attack }, limbs) {
+    const charges = unit ? unit.flurry : 2
+    for (let i = 0; i < 2; i++) {
+      const cuff = cuffs[i]
+      cuff.visible = charges > i
+      if (!cuff.visible) continue
+      const { arm, sign } = limbs[i]
+      cuff.material = inBrush ? coveredGlow : luminous
+      cuff.position.lerpVectors(arm.end.position, arm.lower.position, .33)
+      direction.subVectors(arm.end.position, arm.lower.position).normalize()
+      cuff.quaternion.setFromUnitVectors(normal, direction)
+      cuff.rotateZ(sign * (3.2 * t + attack * tau))
+      cuff.scale.setScalar(1 + .24 * Math.sin(Math.PI * attack))
+    }
+  }
+  return { root, update, dispose() { root.clear() } }
+}
+
 export function createRelic(type) {
+  if (type === 6) return tideCuffs()
   const root = new T.Group()
   const geometries = cache[type] ??= builders[type]()
   // Part 0 stays in the grip, part 1 can swing, morph or orbit.

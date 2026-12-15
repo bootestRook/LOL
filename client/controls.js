@@ -1,7 +1,7 @@
-import { canLearn, castBuffer, manaCost, skillFor, skillKeys } from '../shared/data.js'
-import { canAttack, inside, spellTarget } from '../shared/aim.js'
+import { canLearn, castBuffer, heroes, manaCost, skillFor, skillKeys } from '../shared/data.js'
+import { allyWard, canAttack, canTargetSpell, distSq, inside, spellTarget } from '../shared/aim.js'
 import { map } from '../shared/map.js'
-import { ward } from '../shared/vision.js'
+import { ward, wardLocation } from '../shared/vision.js'
 import { panInput, wheelZoom } from './camera.js'
 import { createOrders } from './orders.js'
 
@@ -18,8 +18,9 @@ function pick(cursor, units, project, attacker) {
     best = Infinity
   for (const u of units) {
     if (!valid(u) || (attacker && !canAttack(attacker, u))) continue
-    const base = project(u.x, u.y)
-    const width = Math.max(10, Math.abs(project(u.x + u.r, u.y).x - base.x) * 1.18)
+    const lift = u.lift || 0
+    const base = project(u.x, u.y, lift)
+    const width = Math.max(10, Math.abs(project(u.x + u.r, u.y, lift).x - base.x) * 1.18)
     if (Math.abs(cursor.x - base.x) > width * 1.6) continue
     const h =
       u.kind === 'hero' || u.type === 'super'
@@ -31,7 +32,7 @@ function pick(cursor, units, project, attacker) {
             : u.kind === 'monster'
               ? Math.max(1.5, u.r * 1.95)
               : 1.4
-    const top = project(u.x, u.y, h)
+    const top = project(u.x, u.y, h + lift)
     const height = Math.max((base.y - top.y) / 2, width * 0.72)
     const dx = (cursor.x - (base.x + top.x) / 2) / width
     const dy = (cursor.y - (base.y + top.y) / 2) / (height + width * 0.45)
@@ -59,6 +60,7 @@ export function createControls(
     blocked,
     toast,
     getUnits,
+    getWards,
     displayed,
     playerPosition,
     project,
@@ -86,7 +88,7 @@ export function createControls(
   const buttons = new Map(Array.from(root.querySelectorAll('[data-skill], #ward'), (b) => [skillOf(b), b]))
   const motion = matchMedia('(prefers-reduced-motion: no-preference)')
   const priority = () => [...held.values()].at(-1)
-  let aimState, cursor, mouse, right, middle, mapPress, joy, recallId, hoverId
+  let aimState, cursor, mouse, right, middle, mapPress, joy, recallId, hoverId, pendingWard
   let clickMark = null
   let attackMove = false,
     ping = false,
@@ -109,11 +111,32 @@ export function createControls(
     if (field.style.cursor !== style) field.style.cursor = style
   }
 
+  function jumpWards() {
+    const wards = getWards()
+    if (pendingWard && performance.now() > pendingWard.until) pendingWard = null
+    if (!pendingWard || wards.some(w => w.id === pendingWard.id)) return wards
+    return [...wards, pendingWard]
+  }
+
   function targetAim(skill) {
     const me = playerPosition()
-    const def = definition(me, skill)
+    const def = definition(getMe(), skill)
     if (def.mode === 'self') return { skill, x: 0, y: 0 }
     if (!cursor) return null
+    if (def.target === 'ally') {
+      const wards = jumpWards()
+      let p = point(cursor)
+      // 4 → W can arrive before the first ward snapshot. Stick to that new
+      // lantern even if the original cursor was beyond its placement range.
+      if (pendingWard && distSq(p, pendingWard.aim) <= def.radius ** 2) {
+        p = wards.find(w => w.id === pendingWard.id)
+      } else if (!cursor.map) {
+        const allies = displayed().filter(u => canTargetSpell(me, def, u))
+        for (const w of wards) allies.push(allyWard(me, w))
+        p = pick(cursor, allies, project) ?? p
+      }
+      return { skill, x: p.x - me.x, y: p.y - me.y, ground: { x: p.x, y: p.y }, wards }
+    }
     if (def.target) {
       const hit = at(cursor, true)
       if (hit) return { skill, x: hit.x - me.x, y: hit.y - me.y, ground: { x: hit.x, y: hit.y } }
@@ -128,15 +151,22 @@ export function createControls(
     if (!aimState) return null
     const { skill, x, y, cancel, ground } = aimState
     if (typeof aimState.id !== 'number') return targetAim(skill)
-    if (!ground) return { skill, x, y, cancel }
+    if (!ground) {
+      const wards = definition(getMe(), skill).target === 'ally' ? jumpWards() : undefined
+      return { skill, x, y, cancel, wards }
+    }
     const me = playerPosition()
     return { skill, x: ground.x - me.x, y: ground.y - me.y, ground, cancel }
   }
 
-  function use({ skill, x, y, ground }) {
+  function use({ skill, x, y, ground, wards }) {
     if (skill === wardSkill) {
       const me = getMe()
-      input({ ward: ground ?? { x: me.x + x, y: me.y + y } })
+      const aim = ground ?? { x: me.x + x, y: me.y + y }
+      if (heroes[me.type].skills.some(s => s.target === 'ally')) {
+        pendingWard = { ...wardLocation(me, aim), id: me.id, aim, until: performance.now() + 400 }
+      }
+      input({ ward: aim })
     } else {
       const me = getMe()
       const def = skillFor(me, skill)
@@ -147,9 +177,10 @@ export function createControls(
         // snapshot can change the range, never the identity of this pick.
         const origin = playerPosition()
         const aim = ground ?? (x || y ? { x: origin.x + x, y: origin.y + y } : null)
-        const picked = spellTarget(displayed(), origin, def, valid, aim)
-        const victim = picked && getUnits().find(u => u.id === picked.id)
+        const picked = spellTarget(displayed(), origin, def, valid, aim, wards)
+        const victim = picked?.kind === 'ward' ? picked : picked && getUnits().find(u => u.id === picked.id)
         if (!valid(victim)) {
+          if (def.target === 'ally') return toast('请瞄准自己、友军或观星灯')
           if (def.target === 'shot') return toast('请瞄准敌人或焰灯')
           return toast(def.target === 'hero' ? '请瞄准敌方英雄' : '请瞄准野怪或敌方小兵')
         }
@@ -195,6 +226,20 @@ export function createControls(
     if (canLearn(getMe(), skill)) input({ learn: skill })
     else toast(getMe().points ? '尚未达到升级条件' : '暂无可用技能点')
   }
+  function modifiedSkill(e, skill) {
+    if (e.ctrlKey) {
+      if (!e.altKey && skill < 4) learn(skill)
+      return
+    }
+    const me = getMe()
+    if (!me?.hp) return
+    const def = skillFor(me, skill)
+    if (def.mode !== 'self' && !canTargetSpell(me, def, me)) return
+    if (!ready(skill)) return
+    finishAim()
+    // A zero-offset ally cast targets the caster, just like a tap on touch.
+    use({ skill, x: 0, y: 0 })
+  }
   function ready(skill) {
     const me = getMe()
     if (!me?.hp) return false
@@ -204,19 +249,19 @@ export function createControls(
     } else if (skill < 4 && !me.ranks[skill]) {
       reason = skill === 2 && me.level < 6 ? '升至 6 级解锁大招' : '请先学习技能'
     } else if (me.cd[skill] > castBuffer) reason = '技能冷却中'
-    else if (me.mana < manaCost(me, skill)) reason = '法力不足'
+    else if (me.mana < manaCost(me, skill)) reason = heroes[me.type].energy ? '能量不足' : '法力不足'
     if (me.stun && !definition(me, skill).dispel) reason = '眩晕中'
+    if (me.airborne) reason = '击飞中'
     if (reason) toast(reason)
     return !reason
   }
   function beginSkill(skill, id, touch) {
     if (!ready(skill)) return
     const quick = id === 'quick'
-    const target = quick && targetAim(skill)
-    if (quick && !target) return
+    if (quick && !cursor && definition(getMe(), skill).mode !== 'self') return
     // Overlapping keys commit the held preview first. Click-to-cast still needs a click.
     finishAim(typeof aimState?.id === 'string' && aimState.id !== 'click')
-    if (quick) return use(target)
+    if (quick) return use(targetAim(skill))
     right = null
     const button = buttons.get(skill)
     aimState = { id, skill, button, x: 0, y: 0, cancel: false, sx: touch?.clientX, sy: touch?.clientY }
@@ -268,7 +313,7 @@ export function createControls(
       command.stop()
     }
     keys.clear()
-    middle = mapPress = right = recallId = clickMark = null
+    middle = mapPress = right = recallId = clickMark = pendingWard = null
     recallButton.classList.remove('held')
     finishAim()
     updatePointer()
@@ -310,9 +355,9 @@ export function createControls(
     if (key !== 'Escape' && e.target.closest?.('input,select,textarea,[contenteditable]')) return
     if (skill === -1 && !actions.includes(key)) return
     if (e.ctrlKey || e.altKey) {
-      if (skill >= 0 && skill < 4 && !blocked()) {
+      if (skill >= 0 && (e.altKey || skill < 4) && !blocked()) {
         e.preventDefault()
-        if (!e.repeat) learn(skill)
+        if (!e.repeat) modifiedSkill(e, skill)
       }
       return
     }
@@ -544,7 +589,7 @@ export function createControls(
     })
   for (const [skill, b] of buttons)
     capture(b, (e) => {
-      if (skill !== wardSkill && (e.ctrlKey || e.altKey)) return learn(skill)
+      if (skill !== wardSkill && (e.ctrlKey || e.altKey)) return modifiedSkill(e, skill)
       if (e.pointerType === 'mouse') {
         if (aimState?.skill === skill) return finishAim()
         return beginSkill(skill, 'click')

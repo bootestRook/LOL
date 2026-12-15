@@ -84,6 +84,20 @@ const samples = {
       min(1, t * 13) *
       exp(-max(0, t - 0.085) * 18),
   ],
+  // A short rising bubble and the slower wash behind it share the same
+  // pitch controls as the instruments, so each wave can answer the last.
+  drop: [
+    0.16,
+    (t, air) => (0.65 * sin(tau * (440 * t + 4900 * t * t)) + air * 0.22) * exp(-28 * t),
+  ],
+  surf: [
+    0.6,
+    (t, air, low) => {
+      const swell = min(1, t * 20) * exp(-max(0, t - 0.06) * 7)
+      const foam = 0.79 + 0.16 * sin(66 * t) + 0.05 * sin(131 * t)
+      return (low * 1.6 + air * (0.28 + 0.5 * exp(-15 * t))) * swell * foam
+    },
+  ],
   bow: [
     0.26,
     (t, air) => (sin(3030 * t + 13 * exp(-17 * t)) * 0.46 + 0.2 * sin(6020 * t) + air * 0.65) * exp(-19 * t),
@@ -325,6 +339,11 @@ const basics = [
     ['rush', -2, 0.28],
     ['blade', 1, 0.21, 0.04],
   ],
+  [
+    ['rush', 8, 0.21],
+    ['wood', -9, 0.19],
+    ['drop', -5, 0.11, 0.035],
+  ],
 ]
 
 // Summoner cues follow the equipped spell even when D and F are exchanged.
@@ -499,7 +518,36 @@ const skills = [
       ['bloom', -3, 0.21, 0.2],
     ],
   ],
+  // 沧律 — Q, E, R, W. Play the windups here, impacts on the server's tideHit.
+  [
+    [
+      ['zither', -5, 0.18],
+      ['drop', 2, 0.18, 0.09],
+      ['surf', 3, 0.46, 0.2],
+    ],
+    [['rush', -5, 0.23]],
+    [
+      ['rush', -7, 0.46],
+      ['zither', -12, 0.26, 0.08],
+    ],
+    [
+      ['surf', 7, 0.35],
+      ['drop', 0, 0.19],
+      ['chime', -5, 0.2, 0.08, 0, true],
+    ],
+  ],
 ]
+
+const tideRecasts = {
+  0: [['rush', 0, 0.43], ['surf', 7, 0.32], ['drop', -10, 0.2, 0.065, 0, true]],
+  1: [['surf', -6, 0.39], ['drop', 4, 0.19], ['drop', -3, 0.2, 0.095]],
+  3: [['bloom', -5, 0.24], ['drop', 0, 0.17], ['drop', 7, 0.15, 0.11]],
+}
+const tideHits = {
+  0: [['drop', 7, 0.23], ['chime', 7, 0.18, 0.035]],
+  1: [['drum', 4, 0.48], ['surf', -4, 0.46], ['drop', -5, 0.17, 0.06]],
+  2: [['hit', -6, 0.47], ['drum', 1, 0.43], ['surf', -9, 0.57], ['bell', 7, 0.19, 0.05]],
+}
 
 export class Sound {
   constructor(voiceLines = {}) {
@@ -753,11 +801,15 @@ export class Sound {
       case 'burn':
         this.voice('blade', -8, vol * 0.26, now, pan)
         break
+      case 'tideHit':
+        this.cue(tideHits[e.skill], vol, pan)
+        break
       case 'cast': {
         if (distant && !this.gate('otherCast', 0.085)) return
         if (e.spell === 'heal' && !distant) this.gate('heal', 0.62)
         const targetPan = min(0.8, max(-0.8, ((e.tx ?? e.x) - me.x) / 13))
-        this.cue(e.spell ? summoners[e.spell] : skills[e.type][e.skill], vol, pan, 0, targetPan)
+        const kit = e.type === 6 && e.second ? tideRecasts : skills[e.type]
+        this.cue(e.spell ? summoners[e.spell] : kit[e.skill], vol, pan, 0, targetPan)
         break
       }
       case 'attack': {

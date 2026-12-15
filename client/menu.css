@@ -395,6 +395,16 @@ img {
   border-radius: 50%;
   border: 1px solid var(--gold);
 }
+.spell-list > .spell-recast {
+  padding-top: 0;
+  border-top: none;
+}
+.spell-recast img {
+  border-color: #84dadc;
+}
+.spell-list .spell-recast b {
+  color: #99ece9;
+}
 .spell-list b,
 .qr b {
   color: var(--gold);

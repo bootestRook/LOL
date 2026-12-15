@@ -1,4 +1,4 @@
-// From the project root: node tools/rigging/check.mjs 0 1 2 3 4 5 --joints
+// From the project root: node tools/rigging/check.mjs 0 1 2 3 4 5 6 --joints
 // Local files can be passed in place of hero IDs, e.g. work/actors2/test.glb.
 import { build } from 'esbuild'
 import { chromium } from 'playwright'

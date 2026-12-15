@@ -39,7 +39,7 @@ export function applySummoner(sim, hero, spell, target) {
       sim.damage(hero, target, 420 + 30 * hero.level, true)
       break
     case 'cleanse':
-      hero.stun = hero._slow = hero._slowTime = 0
+      hero.stun = hero.root = hero._slow = hero._slowTime = hero.tideSlow = 0
       delete hero.buffs.exhaust
       delete hero.buffs.ignite
       hero.buffs.cleanse = 3

@@ -4,7 +4,7 @@ const tau = Math.PI * 2
 const viewSin = Math.sin(50 * Math.PI / 180)
 const viewCos = Math.cos(50 * Math.PI / 180)
 const uv = {}
-const cell = 256, columns = 7
+const cell = 256, columns = 8
 const width = cell * columns, height = cell * 3
 
 // Monochrome stamps share one texture. The ink colour comes from the mesh vertices.
@@ -180,6 +180,21 @@ function stamps() {
     path('M-66 -96 L0 -110 L66 -96 L65 -80 L0 -90 L-65 -80 Z')
     path('M-66 -70 L-38 -75 L-32 49 L-49 41 Z M-28 -77 L0 -80 L28 -77 L22 51 L0 55 L-22 51 Z M66 -70 L38 -75 L32 49 L49 41Z')
     path('M-48 51 L0 65 L48 51 L46 67 L0 80 L-46 67 Z M-6 74 L6 74 L12 115 L-12 115 Z')
+  })
+  stamp('crest', () => {
+    // Curling foam, with a broken second edge for the wake behind it.
+    path('M-118 45 C-36 46 -42 -83 43 -82 Q95 -81 111 -22 Q77 -61 51 -32 Q67 -36 74 -19 Q35 -29 26 4 Q38 -2 50 10 C-4 3 -22 104 -118 45Z')
+    path('M-97 66 Q-52 82 8 41 Q-52 106 -97 66Z M-80 15 Q-61 -2 -51 -31 Q-50 2 -80 15Z')
+  })
+  stamp('undertow', () => rotate(3, () => {
+    path('M-111 5 C-104 -72 -27 -115 41 -72 C-21 -90 -63 -57 -69 -28 Q-56 -49 -36 -50 Q-80 -26 -46 29 C-71 11 -76 -4 -79 -26 Q-83 -9 -79 2 Q-89 -15 -83 -34 Q-102 -21 -111 5Z')
+    path('M-47 -107 Q32 -131 79 -76 Q15 -117 -47 -107Z M-27 -48 Q-59 -24 -32 6 Q-41 -21 -27 -48Z')
+    pen(3)
+    circle(107, -.55, .36)
+    circle(94, -.31, .2)
+  }))
+  stamp('drop', () => {
+    path('M0 117 C-15 55 -85 -19 -62 -75 Q0 -154 62 -75 C85 -19 15 55 0 117Z')
   })
   const tex = new THREE.CanvasTexture(canvas)
   tex.name = '云阙 · 术法纹章'

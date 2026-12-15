@@ -1,0 +1,309 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Simulation } from '../server/simulation.js'
+import { cast } from '../server/abilities.js'
+import { blocked, clearLine, map } from '../shared/map.js'
+import { manaCost, skillFor } from '../shared/data.js'
+
+function match() {
+  const seats = Array(10).fill(null)
+  for (const [id, hero] of [[0, 6], [1, 1], [5, 0], [6, 1]]) seats[id] = { hero, bot: false }
+  const sim = new Simulation(seats)
+  const [h, ally, foe, other] = sim.heroes
+  Object.assign(h, { x: 60, y: 60, ranks: [1, 1, 0, 1] })
+  const step = (frames = 1) => {
+    for (let i = 0; i < frames; i++) sim.tick()
+  }
+  const minion = (team, x) => sim.add({
+    kind: 'minion', type: 'melee', team, x, y: 60, r: 0.4, hp: 650, stun: 10,
+  })
+  return { sim, h, ally, foe, other, step, minion }
+}
+
+test('energy stays at 200 capacity and 10 per second after levels, mana items and blue buff', () => {
+  const { sim, h, step } = match()
+  Object.assign(h, map.spawns[0], { level: 13, gold: 2000, mana: 40 })
+  h.buffs.blue = 30
+  sim.buy(h, 3)
+  sim.buy(h, 6)
+  assert.deepEqual(h.items, [3, 6])
+  assert.deepEqual([h.maxMana, h.mana, h.manaRegen], [200, 40, 10])
+  Object.assign(h, { x: 60, y: 60 })
+  step(20)
+  assert.equal(h.mana, 50)
+  assert.ok(cast(sim, h, 3))
+  assert.equal(cast(sim, h, 3), false)
+  assert.equal(h.mana, 0)
+  step(50)
+  assert.ok(cast(sim, h, 3))
+  assert.equal(h.mana, 0)
+})
+
+test('each cast refreshes two faster attacks, with separate first and second energy returns', () => {
+  for (const [level, first] of [[1, 20], [6, 20], [7, 30], [12, 30], [13, 40]]) {
+    const { sim, h, foe, step } = match()
+    Object.assign(h, { level, mana: 100 })
+    Object.assign(foe, { x: 62, y: 60 })
+    assert.ok(cast(sim, h, 3))
+    assert.equal(h.flurry, 2)
+    sim.input(h.id, { attack: true, target: foe.id })
+    const hits = []
+    for (let frame = 1; frame <= 40; frame++) {
+      step()
+      if (sim.events.some(e => e.kind === 'attack' && e.src === h.id))
+        hits.push({ frame, energy: h.mana - 0.5 * frame, stacks: h.flurry })
+    }
+    assert.deepEqual(hits.map(e => [e.energy, e.stacks]), [[50 + first, 1], [50 + first * 1.5, 0], [50 + first * 1.5, 0]])
+    assert.ok(hits[1].frame - hits[0].frame < 18)
+    assert.ok(cast(sim, h, 3))
+    assert.equal(h.flurry, 2)
+    sim.input(h.id, { stop: true })
+    step(60)
+    assert.equal(h.flurry, 0)
+  }
+})
+
+test('Q travels after windup, hits only the first blocker and loses its recast when that unit dies', () => {
+  const { sim, h, foe, step, minion } = match()
+  Object.assign(foe, { x: 68, y: 60 })
+  assert.ok(cast(sim, h, 0, 1, 0))
+  step(6)
+  const creep = minion(1, 66)
+  step(4)
+  assert.equal(creep.hp, creep.maxHp)
+  step(5)
+  assert.equal(creep.maxHp - creep.hp, 60)
+  assert.equal(foe.hp, foe.maxHp)
+  assert.equal(h.qTarget, creep.id)
+  assert.equal(manaCost(h, 0), 25)
+  sim.damage(h, creep, creep.hp)
+  step()
+  assert.ok(h.cd[0] > 9)
+  assert.equal(h.recast[0], 0)
+  assert.equal(cast(sim, h, 0), false)
+})
+
+test('Q2 needs its marked enemy in range, tracks movement and scales with health missing on arrival', () => {
+  const { sim, h, foe, step } = match()
+  Object.assign(foe, { x: 68, y: 60 })
+  h.atk += 50
+  assert.ok(cast(sim, h, 0, 1, 0))
+  step(20)
+  assert.equal(foe.maxHp - foe.hp, 105)
+  foe.y = 52
+  assert.equal(cast(sim, h, 0), false)
+  assert.equal(h.mana, 160)
+  foe.y = 60
+  assert.ok(cast(sim, h, 0))
+  assert.equal(h.mana, 135)
+  step(3)
+  assert.ok(h.x > 60 && h.x < 68)
+  Object.assign(foe, { y: 57, hp: foe.maxHp / 2 })
+  step(15)
+  assert.ok(Math.hypot(h.x - foe.x, h.y - foe.y) < 1.5)
+  assert.equal(foe.maxHp / 2 - foe.hp, Math.round(105 * 1.5))
+  assert.ok(Math.abs(h.cd[0] - (10 - sim.time)) < 1e-6)
+})
+
+test('blind Q and E reveal only their victims as they move in brush, for three and four seconds', () => {
+  for (const skill of [0, 1]) {
+    const { sim, h, foe, other, step } = match()
+    Object.assign(h, { x: 58, y: 54 })
+    Object.assign(foe, { x: 55, y: 54 })
+    Object.assign(other, { x: 52.5, y: 56.5 })
+    assert.equal(sim.visible(0, foe), false)
+    assert.ok(cast(sim, h, skill, -1, 0))
+    for (let i = 0; i < 15 && !sim.visible(0, foe); i++) step()
+    assert.equal(sim.visible(0, foe), true)
+    assert.ok(sim.snapshot(0).events.some(e => e.kind === 'damage' && e.target === foe.id))
+    Object.assign(foe, { x: 53.5, y: 55.5 })
+    step((skill === 0 ? 60 : 80) - 2)
+    const view = sim.snapshot(0).units
+    assert.equal(view.find(u => u.id === foe.id).hidden, false)
+    assert.equal(view.find(u => u.id === other.id).hidden, true)
+    step(3)
+    assert.equal(sim.visible(0, foe), false)
+    assert.equal(h.recast[skill], 0)
+  }
+})
+
+test('missing Q and E gives the attack buff but no recast, even when an enemy arrives later', () => {
+  const { sim, h, foe, step } = match()
+  assert.ok(cast(sim, h, 0, 1, 0))
+  step(20)
+  assert.ok(cast(sim, h, 1))
+  step(6)
+  Object.assign(foe, { x: 62, y: 60 })
+  step()
+  assert.equal(h.flurry, 2)
+  assert.equal(foe.hp, foe.maxHp)
+  for (const slot of [0, 1]) {
+    assert.equal(h.recast[slot], 0)
+    assert.equal(cast(sim, h, slot), false)
+  }
+})
+
+test('same-tick ward and W cross a ridge, grant a personal shield and allow W2 in flight', () => {
+  const { sim, h, step } = match()
+  Object.assign(h, { x: 55, y: 69 })
+  const point = { x: 60, y: 69 }
+  assert.equal(clearLine(h, point), false)
+  sim.input(h.id, { ward: point })
+  sim.input(h.id, { cast: { skill: 3, target: -1 - h.id, ground: point } })
+  step()
+  assert.equal(h.mana, 150)
+  assert.equal(h.shield, 0)
+  assert.ok(skillFor(h, 3).second)
+  sim.input(h.id, { cast: { skill: 3, x: 0, y: 0 } })
+  step(2)
+  assert.ok(h.buffs.omnivamp > 0 && h.x < point.x)
+  step(10)
+  assert.ok(Math.abs(h.x - point.x) < 0.1)
+  assert.equal(blocked(h.x, h.y), false)
+  assert.equal(h.shield, 60)
+  assert.ok(Math.abs(h.cd[3] - 7.4) < 1e-6)
+})
+
+test('Q mark survives a ward hop behind the victim, a backwards kick and a follow-up Q2', () => {
+  const { sim, h, foe, step } = match()
+  h.level = 6
+  h.ranks[2] = 1
+  Object.assign(foe, { x: 63, y: 60 })
+  sim.input(h.id, { cast: { skill: 0, x: 1, y: 0 } })
+  step(12)
+  assert.equal(h.qTarget, foe.id)
+  const ward = { x: 65, y: 60 }
+  sim.input(h.id, { ward, cast: { skill: 3, ground: ward, target: -1 - h.id } })
+  step(10)
+  assert.ok(h.x > foe.x)
+  assert.equal(h.qTarget, foe.id)
+  sim.input(h.id, { cast: { skill: 2, target: foe.id, x: -2, y: 0 } })
+  step(23)
+  assert.ok(foe.x < 58)
+  assert.equal(foe.maxHp - foe.hp, 210)
+  sim.input(h.id, { cast: { skill: 0, x: 0, y: 0 } })
+  step(15)
+  assert.ok(h.x < 60)
+  assert.equal(foe.maxHp - foe.hp, 210 + Math.round(60 * (1 + 210 / foe.maxHp)))
+})
+
+test('W rejects hostile units and wards, shares the shield only with allied heroes and always has an eight-second cooldown', () => {
+  for (const share of [false, true]) {
+    const { sim, h, ally, foe, step, minion } = match()
+    const target = share ? Object.assign(ally, { x: 65, y: 60 }) : minion(0, 65)
+    Object.assign(foe, { x: 62, y: 60, ward: { x: 63, y: 60, id: foe.id, remaining: 60 } })
+    for (const id of [foe.id, -1 - foe.id])
+      assert.equal(cast(sim, h, 3, 2, 0, false, id), false)
+    h.ap = 40
+    assert.ok(cast(sim, h, 3, 5, 0, false, target.id))
+    assert.equal(h.mana, 150)
+    step(12)
+    assert.equal(h.shield, 92)
+    assert.equal(target.shield, share ? 92 : 0)
+    step(48)
+    assert.equal(h.shield, 0)
+    assert.equal(h.recast[3], 0)
+    assert.ok(Math.abs(h.cd[3] - 5) < 1e-6)
+  }
+})
+
+test('W2 heals fully on single hits, less on area damage to minions and monsters, never on Ignite or Smite', () => {
+  for (const monster of [false, true]) {
+    const { sim, h, foe, minion, step } = match()
+    Object.assign(foe, { x: 60, y: 63 })
+    if (monster) sim.spawnMonster({ kind: 'red', x: 63, y: 60 })
+    const creep = monster ? Object.assign(sim.units.at(-1), { stun: 10 }) : minion(1, 63)
+    sim.damage(foe, h, 500)
+    h.spells = [4, 6]
+    assert.ok(cast(sim, h, 3) && cast(sim, h, 3))
+    const hp = h.hp
+    assert.ok(cast(sim, h, 0, 1, 0))
+    step(15)
+    assert.equal(h.hp - hp, 6)
+    assert.ok(cast(sim, h, 1))
+    step(6)
+    assert.equal(h.hp - hp, 6 + Math.round(94 * 0.1) + Math.round(94 * 0.1 / 3))
+    const healed = h.hp
+    assert.ok(cast(sim, h, 4, 0, 3))
+    assert.ok(cast(sim, h, 5, 3, 0))
+    assert.equal(creep.maxHp - creep.hp, 60 + 94 + 450)
+    step(60)
+    assert.equal(h.hp, healed)
+    assert.ok(!h.buffs.omnivamp)
+  }
+})
+
+test('E2 requires a nearby marked enemy, ignores later arrivals and wears off gradually', () => {
+  const { sim, h, foe, other, step } = match()
+  Object.assign(foe, { x: 62, y: 60 })
+  assert.ok(cast(sim, h, 1))
+  step(4)
+  assert.equal(foe.hp, foe.maxHp)
+  step()
+  assert.equal(foe.maxHp - foe.hp, 94)
+  assert.equal(cast(sim, h, 1), false)
+  step(2)
+  Object.assign(other, { x: 60, y: 62 })
+  foe.x = 66
+  assert.equal(cast(sim, h, 1), false)
+  foe.x = 64.3
+  assert.ok(cast(sim, h, 1))
+  const speed = () => sim.snapshot(0).units.find(u => u.id === foe.id).speed
+  assert.ok(Math.abs(speed() / foe.speed - 0.65) < 0.005)
+  assert.equal(other._slow, 0)
+  step(40)
+  assert.ok(speed() > foe.speed * 0.65 && speed() < foe.speed)
+  step(40)
+  assert.equal(speed(), foe.speed)
+})
+
+test('E plus a last-frame Flash marks enemies around the new position only', () => {
+  const { sim, h, foe, other, step } = match()
+  Object.assign(foe, { x: 58, y: 60 })
+  Object.assign(other, { x: 66, y: 60 })
+  sim.input(h.id, { cast: { skill: 1, x: 0, y: 0 } })
+  step(5)
+  sim.input(h.id, { cast: { skill: 4, x: 4, y: 0 } })
+  step()
+  assert.equal(foe.hp, foe.maxHp)
+  assert.equal(other.maxHp - other.hp, 94)
+  assert.equal(other.tideMark, h.id)
+})
+
+test('E2 can be used during a W dash without ending it, and cleanse removes the remaining slow', () => {
+  const { sim, h, ally, foe, step } = match()
+  Object.assign(foe, { x: 62, y: 60, spells: [0, 7] })
+  Object.assign(ally, { x: 65, y: 60 })
+  assert.ok(cast(sim, h, 1))
+  step(8)
+  sim.input(h.id, { cast: { skill: 3, target: ally.id, x: 5, y: 0 } })
+  step()
+  sim.input(h.id, { cast: { skill: 1, x: 0, y: 0 } })
+  step()
+  assert.ok(h.recast[3] > 0 && h.recast[1] === 0)
+  assert.ok(h.x < ally.x && h.x > 60)
+  assert.ok(foe._slow > 0)
+  assert.ok(cast(sim, foe, 5))
+  step(10)
+  assert.equal(foe._slow, 0)
+  assert.equal(ally.shield, 60)
+})
+
+test('death clears unspent recasts and empowerment, preserving the original cooldowns', () => {
+  const { sim, h, foe, step } = match()
+  Object.assign(foe, { x: 63, y: 60 })
+  assert.ok(cast(sim, h, 0, 1, 0))
+  step(12)
+  assert.ok(cast(sim, h, 1))
+  step(8)
+  assert.ok(cast(sim, h, 3))
+  assert.ok([0, 1, 3].every(i => h.recast[i] > 0))
+  sim.damage(foe, h, 3000)
+  step()
+  assert.equal(h.flurry, 0)
+  assert.ok([0, 1, 3].every(i => !h.recast[i] && h.cd[i] > 7))
+  step(121)
+  assert.equal(h.hp, h.maxHp)
+  assert.equal(h.mana, 200)
+  assert.equal(cast(sim, h, 0), false)
+})

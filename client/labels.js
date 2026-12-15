@@ -1,3 +1,5 @@
+import { heroes } from '../shared/data.js'
+
 const ink = '#071219'
 const gold = '#ebcf8e'
 const monsterHeight = { small: 1.6, red: 2.3, blue: 2.3, dragon: 3.85, titan: 3.85 }
@@ -125,7 +127,7 @@ function aggro(ctx, x, y, s) {
 
 function bar(ctx, mark, s, chip) {
   const { unit, x, y, w, h, color, self, hero, large } = mark
-  const { hp, maxHp, shield = 0, locked, recall, stun } = unit
+  const { hp, maxHp, shield = 0, locked, recall, stun, airborne } = unit
   const left = Math.round(x - w / 2)
   const mp = hero ? Math.max(2, Math.round(2.7 * s)) : 0
   const height = hero ? h + 1 + mp : h
@@ -186,19 +188,21 @@ function bar(ctx, mark, s, chip) {
   if (!hero) return
   if (unit.inBrush) grass(ctx, left + w + 12 * s, y, s)
   const mana = Math.round(w * clamp(unit.mana / unit.maxMana, 0, 1))
-  ctx.fillStyle = '#0e2942'
+  const energy = heroes[unit.type].energy
+  ctx.fillStyle = energy ? '#392d17' : '#0e2942'
   ctx.fillRect(left, top + h + 1, w, mp)
-  ctx.fillStyle = '#2067f7'
+  ctx.fillStyle = energy ? '#eba933' : '#2067f7'
   ctx.fillRect(left, top + h + 1, mana, mp)
-  ctx.fillStyle = '#549ffe'
+  ctx.fillStyle = energy ? '#ffe682' : '#549ffe'
   ctx.fillRect(left, top + h + 1, mana, 1)
   if (recall > 0) {
     ctx.fillStyle = '#b5faff'
     ctx.fillRect(left, top + height + 3, w * (1 - recall / 4), 2)
   }
   if (mark.named) {
-    const status = stun > 0 ? '眩晕' : recall > 0 ? '回城中' : unit.name
-    const textColor = stun > 0 ? '#ffd95b' : recall > 0 ? '#96ffff' : self ? '#fff0bc' : '#fff'
+    const control = airborne ? '击飞' : stun > 0 ? '眩晕' : unit.root ? '定身' : ''
+    const status = control || (recall > 0 ? '回城中' : unit.name)
+    const textColor = control ? '#ffd95b' : recall > 0 ? '#96ffff' : self ? '#fff0bc' : '#fff'
     caption(ctx, status, x, top - 10 * s, s * 13, textColor, w + 4 * s)
   }
 }
@@ -236,7 +240,7 @@ function arrange(marks, s) {
     }
     m.x = x + offset
     m.y = Math.max(limit, m.y)
-    const important = m.self || m.unit.stun || m.unit.recall
+    const important = m.self || m.unit.stun || m.unit.airborne || m.unit.root || m.unit.recall
     m.named =
       (m.hero || m.epic) &&
       (!crowded || important || m.epic) &&
@@ -305,7 +309,7 @@ export function createLabels(canvas, myId) {
     for (const unit of units) {
       if (!unit.hp || unit.hidden) continue
       const { id, kind, type } = unit
-      const p = project(unit.x, unit.y, height(kind, type))
+      const p = project(unit.x, unit.y, height(kind, type) + (unit.lift || 0))
       if (p.x < -90 || p.x > width + 90 || p.y < -8 || p.y > screen + 40) continue
       const self = id === myId,
         hero = kind === 'hero',

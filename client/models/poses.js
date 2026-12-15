@@ -1,7 +1,7 @@
 // Each pose contains the trunk attitude (pitch, turn, lean and hip drop),
 // the two grip targets in fractions of arm reach (outward, up, forward),
 // and the relic attitude. Angles are in radians. All axes face the target.
-function pose(trunk, left, right, relic) {
+function pose(trunk, left, right, relic = [0, 0, 0]) {
   return [...trunk, ...left, ...right, ...relic]
 }
 
@@ -176,4 +176,56 @@ const lantern = {
   ],
 }
 
-export const poses = [sword, bow, moon, lion, spring, lantern]
+// 沧律 keeps his left hand forward and chambers his right fist.
+// Torso motion and footwork meet at the same point in each strike.
+const tide = {
+  idle: pose([.12,-.59,.035,.145], [-.122,.03,.755], [-.08,-.13,.52]),
+  run: pose([.36,-.045,.01,.12], [.15,-.39,.23], [.15,-.39,.23]),
+  actions: [
+    [ // Right cross
+      pose([.09,-.93,.1,.2], [-.09,.06,.64], [.12,-.28,.33]),
+      pose([.32,.57,-.1,.14], [.16,.02,.51], [-.18,.04,.99]),
+      pose([.14,.24,-.09,.13], [.14,-.23,.45], [-.23,.09,.7]),
+    ], [ // Q · Release a wave through the lead palm
+      pose([.17,.35,-.04,.24], [.32,-.43,.28], [-.31,.02,.65]),
+      pose([.32,-.83,.07,.19], [-.15,.03,.99], [.51,-.44,-.05]),
+      pose([.19,-.75,.02,.15], [-.16,.19,.84], [.37,-.31,.12]),
+    ], [ // E · Strike the ground
+      pose([-.12,-.42,.17,.09], [.38,-.46,.53], [.38,.61,.48]),
+      pose([1.28,.49,.61,.735], [.83,.13,-.44], [-.14,-.99,.07]),
+      pose([.75,.34,.3,.45], [.64,-.05,-.29], [-.1,-.88,.32]),
+    ], [ // R · Counterbalance a right roundhouse with a wide arm sweep
+      pose([.31,-.88,.06,.27], [-.14,-.18,.86], [.29,-.46,.24]),
+      pose([-.19,-.32,-.51,.081], [.81,-.12,-.39], [-.3,.07,.57]),
+      pose([.27,.58,-.24,.15], [.5,-.26,.44], [.81,-.29,-.26]),
+    ], [ // W · Cover a teammate with the forearm
+      pose([.38,-.1,.05,.24], [-.27,-.15,.54], [-.25,-.29,.52]),
+      pose([.44,-.73,-.02,.16], [-.33,.06,.73], [.63,-.42,-.51]),
+      pose([.21,-.52,.07,.22], [.13,.03,.82], [.35,-.4,.22]),
+    ],
+  ],
+  kick: [ // Follow the punch with the front leg
+    pose([.19,.37,-.11,.2], [.16,-.11,.54], [-.17,.1,.54]),
+    pose([-.33,-.57,.16,.08], [.42,-.64,.01], [-.27,.14,.66]),
+    pose([-.07,-.32,.11,.16], [.25,-.4,.23], [-.18,-.09,.51]),
+  ],
+  recasts: {
+    0: [ // Q2 · A flying heel strike
+      pose([.31,-.47,-.09,.26], [.42,.02,.53], [.41,-.29,.03]),
+      pose([-.52,.43,-.25,.05], [.6,.1,.66], [.74,-.26,-.54]),
+      pose([-.26,.55,-.12,.15], [.59,-.07,.49], [.37,-.52,-.24]),
+    ],
+    1: [ // E2 · Pull in the current
+      pose([.23,-.26,.02,.19], [.58,.05,.71], [.51,-.03,.72]),
+      pose([-.04,.09,-.01,.11], [-.23,-.04,.38], [-.25,-.22,.46]),
+      pose([.08,.17,.02,.13], [.03,-.19,.34], [.08,-.29,.35]),
+    ],
+    3: [ // W2 · Raise both fists in an arc
+      pose([.23,.03,.02,.21], [.36,-.73,.15], [.36,-.73,.15]),
+      pose([-.17,-.12,-.04,.09], [.46,.47,.47], [.47,.42,.56]),
+      pose([-.07,-.26,.01,.1], [-.05,.11,.49], [-.21,-.09,.5]),
+    ],
+  },
+}
+
+export const poses = [sword, bow, moon, lion, spring, lantern, tide]

@@ -5,10 +5,11 @@ export const castBuffer = 0.15
 
 // A cast starts immediately. Reserve just the contact part of the pose before
 // the next hero action. Summoner spells can be used during this interval.
-export function castTime(type, index) {
+export function castTime(type, index, second = false) {
   if (index >= 4) return 0
-  if (type === 5) return 0.25
-  const { mode } = heroes[type].skills[index]
+  const base = heroes[type].skills[index]
+  const { mode, windup, recovery } = second ? base.recast : base
+  if (windup != null || recovery != null) return windup ?? recovery
   if (index === 2) return 0.2
   return mode === 'line' ? 0.15 : 0.1
 }
@@ -19,8 +20,8 @@ export const firstWaveAt = 65
 export const waveInterval = 30
 
 export function cooldown(hero, index) {
-  const skill = skillFor(hero, index)
-  if (index >= 4) return skill.cd
+  if (index >= 4) return skillFor(hero, index).cd
+  const skill = heroes[hero.type].skills[index]
   const rank = hero.ranks[index] || 1
   return (skill.cd - (rank - 1) * skill.cdPerRank) * (1 - hero.cdr)
 }
@@ -135,7 +136,9 @@ export function validSpells(pair) {
 }
 
 export function skillFor(hero, index) {
-  return index < 4 ? heroes[hero.type].skills[index] : summoners[hero.spells[index - 4]]
+  if (index >= 4) return summoners[hero.spells[index - 4]]
+  const skill = heroes[hero.type].skills[index]
+  return hero.recast?.[index] ? skill.recast : skill
 }
 
 export function manaCost(hero, index) {
@@ -465,6 +468,7 @@ export const heroes = [
     skills: [
       {
         name: '飞星',
+        windup: 0.25,
         desc: '向敌人或焰灯射出飞星，可暴击并触发攻击特效。直接或引灯击杀，每个目标额外获得 3 至 7 金和 4 至 8 星砂。',
         cd: 4.5,
         cdPerRank: 0,
@@ -478,6 +482,7 @@ export const heroes = [
       },
       {
         name: '连灯',
+        recovery: 0.25,
         desc: '储存 3 至 5 盏。焰灯有三格，1、7、13 级每 2、1、0.5 秒掉一格。普攻或飞星打掉末格，引爆相邻焰灯，减速 2 秒并无视 40% 护甲。敌人可抢拆。',
         cd: 17,
         cdPerRank: 1,
@@ -489,6 +494,7 @@ export const heroes = [
       },
       {
         name: '万灯落',
+        windup: 0.25,
         desc: '全图指定区域，照亮 8 秒。基础灯雨共 12 波，每波减速 30%。在商店花费星砂可分别强化落点、波数与友军移速。',
         cd: 160,
         cdPerRank: 20,
@@ -500,6 +506,7 @@ export const heroes = [
       },
       {
         name: '醒神露',
+        windup: 0.25,
         desc: '饮露解除眩晕和减速，回复生命，额外回复已损生命的 13%。受控时也可施放。',
         cd: 22,
         cdPerRank: 2,
@@ -509,6 +516,91 @@ export const heroes = [
         dispel: true,
         range: 0,
         radius: 1.4,
+      },
+      ...defaultSummoners,
+    ],
+  },
+  {
+    name: '沧律',
+    role: '战士',
+    color: '#36e1de',
+    hp: 1160,
+    energy: true,
+    mana: 200,
+    manaRegen: 10,
+    atk: 66,
+    range: 2.1,
+    speed: movementSpeed(345 * 1.5),
+    interval: 0.9,
+    windup: 0.2,
+    passive: {
+      name: '双潮',
+      desc: '每次施放英雄技能，3 秒内下两次普攻获得 40% 攻速。1、7、13 级时首击回复 20、30、40 能量，次击回复一半。',
+    },
+    skills: [
+      {
+        name: '听澜',
+        windup: 0.25,
+        desc: '击出一道水浪，伤害首个敌人并使其显形 3 秒。命中后可发动逐浪。',
+        cd: 10,
+        cdPerRank: 1,
+        mana: 50,
+        mode: 'line',
+        range: 1200 / 125,
+        projectileSpeed: 1800 / 125,
+        radius: 60 / 125,
+        recast: {
+          name: '逐浪',
+          desc: '飞向 10 米内被听澜标记的敌人。抵达时目标已损生命比例越高，伤害越高，最多翻倍。',
+          second: true, recovery: 0, mana: 25, mode: 'self', range: 1250 / 125, radius: 0.6,
+        },
+      },
+      {
+        name: '震汐',
+        windup: 0.25,
+        desc: '拍击地面，伤害周围敌人并使其显形 4 秒。命中后可发动缚流。',
+        cd: 8,
+        cdPerRank: 0,
+        mana: 50,
+        mode: 'self',
+        range: 0,
+        radius: 450 / 125,
+        recast: {
+          name: '缚流',
+          desc: '使附近被震汐击中的敌人减速 35% 至 75%，减速效果在 4 秒内逐渐消退。',
+          second: true, recovery: 0, mana: 25, mode: 'self', range: 0, radius: 550 / 125,
+        },
+      },
+      {
+        name: '翻江',
+        windup: 0.25,
+        rootTarget: true,
+        desc: '回身踢飞敌方英雄，击飞沿途敌人 1 秒。撞击附加被踢英雄额外生命值 12% 至 18% 的伤害。前摇中可用闪现改变方向。',
+        cd: 110,
+        cdPerRank: 25,
+        mana: 0,
+        mode: 'circle',
+        target: 'hero',
+        range: 375 / 125,
+        radius: 1,
+        kickRadius: 160 / 125,
+      },
+      {
+        name: '借渡',
+        recovery: 0,
+        desc: '冲向己方英雄、小兵或观星灯，获得 2 秒护盾。目标为友方英雄时也为其护盾。可对自己施放。',
+        cd: 8,
+        cdPerRank: 0,
+        mana: 50,
+        mode: 'circle',
+        target: 'ally',
+        range: 700 / 125,
+        radius: 0.8,
+        recast: {
+          name: '归元',
+          desc: '获得 10% 至 26% 全能吸血，持续 4 秒。惩戒与点燃不触发。',
+          second: true, recovery: 0, mana: 25, mode: 'self', range: 0, radius: 1.1,
+        },
       },
       ...defaultSummoners,
     ],
@@ -558,6 +650,7 @@ const builds = [
   [0, 4, 6, 7, 9, 3],
   [0, 6, 3, 9, 4, 7],
   [10, 0, 3, 1, 5, 9],
+  [0, 1, 9, 4, 10, 7],
 ]
 
 export function recommend(heroType) {

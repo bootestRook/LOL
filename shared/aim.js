@@ -5,8 +5,31 @@ export const distSq = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
 export const inside = (u, p, radius) => distSq(u, p) <= (radius + u.r) ** 2
 export const canAttack = (hero, u) => u.team !== hero.team || (u.kind === 'keg' && u.owner === hero.id)
 
+// Distance along a swept disc at first contact, used both for piercing and single hits.
+export function contact(u, start, end, radius) {
+  const dx = end.x - start.x,
+    dy = end.y - start.y
+  const length = Math.hypot(dx, dy)
+  if (!length) return inside(u, start, radius) ? 0 : Infinity
+  const along = ((u.x - start.x) * dx + (u.y - start.y) * dy) / length
+  const gapSq = (radius + u.r) ** 2 - (distSq(start, u) - along ** 2)
+  if (gapSq < 0) return Infinity
+  const span = Math.sqrt(gapSq)
+  return along + span < 0 || along - span > length ? Infinity : Math.max(0, along - span)
+}
+
+// Ward IDs in snapshots are their owners' seat numbers. Negative IDs keep
+// their spell targets distinct from normal units, including seat zero.
+export function allyWard(hero, ward = hero?.ward) {
+  return ward ? { ...ward, id: -1 - ward.id, kind: 'ward', team: hero.team, r: 0, hp: 1 } : null
+}
+
 export function canTargetSpell(hero, skill, u) {
-  if (!u || u.hp <= 0 || u.locked || !canAttack(hero, u)) return false
+  if (!u || u.hp <= 0 || u.locked) return false
+  if (skill.target === 'ally') {
+    return u.team === hero.team && (u.kind === 'hero' || u.kind === 'minion' || u.kind === 'ward')
+  }
+  if (!canAttack(hero, u)) return false
   if (skill.target === 'shot') return u.kind === 'keg' || mobile(u)
   if (skill.target === 'hero') return u.kind === 'hero'
   return skill.target === 'creep' && (u.kind === 'monster' || u.kind === 'minion')
@@ -14,8 +37,18 @@ export function canTargetSpell(hero, skill, u) {
 
 // Explicit aim may pick a lantern under a champion. A tap never detonates
 // an unselected lantern while another valid unit is nearby.
-export function spellTarget(units, hero, skill, visible, point) {
+export function spellTarget(units, hero, skill, visible, point, wards = []) {
+  if (skill.target === 'ally' && !point) return hero
   let best, score = Infinity
+  if (skill.target === 'ally') {
+    for (const ward of wards) {
+      const value = distSq(point, ward)
+      if (value <= skill.radius ** 2 && value < score) {
+        best = allyWard(hero, ward)
+        score = value
+      }
+    }
+  }
   for (const u of units) {
     if (!canTargetSpell(hero, skill, u)) continue
     // Only an explicit pick may start a walk. A tap searches within cast range.
@@ -90,6 +123,14 @@ export function destination(hero, skill, dx, dy) {
   const edgeY = uy > 0 ? map.size - hero.y : hero.y
   const clipped = Math.min(length, ux ? edgeX / Math.abs(ux) : Infinity, uy ? edgeY / Math.abs(uy) : Infinity)
   return { x: hero.x + ux * clipped, y: hero.y + uy * clipped }
+}
+
+export function kickLanding(hero, target) {
+  const dx = target.x - hero.x, dy = target.y - hero.y
+  const kick = { mode: 'line', range: 800 / 125, blink: true }
+  return dx || dy
+    ? destination(target, kick, dx, dy)
+    : destination(target, kick, Math.cos(hero.angle), Math.sin(hero.angle))
 }
 
 export function weakestAlly(units, hero, radius, includeSelf = true) {

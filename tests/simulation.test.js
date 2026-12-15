@@ -474,7 +474,7 @@ test('all hero level curves cap at 18, auto-learning the ultimate at 6, 11 and 1
     assert.equal(h.maxHp, def.hp)
     assert.equal(h.maxMana, def.mana)
     assert.equal(h.atk, def.atk)
-    assert.equal(h.manaRegen, [1.45, 1.4, 1.8, 1.46, 2.3, 1.6][h.type])
+    assert.equal(h.manaRegen, [1.45, 1.4, 1.8, 1.46, 2.3, 1.6, 10][h.type])
     s.input(h.id, { autoLearn: true })
     for (let level = 2; level <= 18; level++) {
       h.xp = h.nextXp - 1
@@ -484,10 +484,10 @@ test('all hero level curves cap at 18, auto-learning the ultimate at 6, 11 and 1
       assert.equal(h.level, level)
       assert.equal(h.points, 0)
       assert.equal(h.ranks[2], Math.floor((level - 1) / 5))
-      assert.equal(h.maxMana, def.mana + 22 * (level - 1))
+      assert.equal(h.maxMana, h.type === 6 ? 200 : def.mana + 22 * (level - 1))
       assert.equal(h.maxHp, Math.round(def.hp * (1 + 0.062 * (level - 1))))
       assert.equal(h.atk, Math.round(def.atk * (1 + 0.06 * (level - 1))))
-      assert.equal(h.manaRegen, def.manaRegen + 0.16 * (level - 1))
+      assert.equal(h.manaRegen, h.type === 6 ? 10 : def.manaRegen + 0.16 * (level - 1))
     }
     assert.equal(h.nextXp, 0)
     assert.deepEqual(h.ranks, [5, 5, 3, 5])

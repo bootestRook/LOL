@@ -82,6 +82,15 @@ function dais(scene) {
 }
 const poses = ['待机', '奔跑', '普攻']
 const actions = skillOrder.slice(0, 4)
+const firstRecast = poses.length + actions.length
+
+function spellButtons(type, k, i) {
+  const skill = heroes[type].skills[k]
+  const first = `<button class="pose-spell" data-pose="${poses.length + i}" aria-label="${skill.name}"><img src="${skillArt(type, k)}" alt=""><b>${skillKeys[k]}</b></button>`
+  if (!skill.recast) return first
+  return first + `<button class="pose-spell pose-recast" data-pose="${firstRecast + i}" aria-label="${skill.recast.name}"><img src="${skillArt(type, k + 'b')}" alt=""><b>${skillKeys[k]}2</b></button>`
+}
+
 // The mage hovers above the plinth, so her resting and portrait framing sit higher.
 const restingFocus = (type) => (type === 2 ? 1.36 : 1.19)
 const portraitFocus = (type) => (type === 2 ? 2.42 : 2.06)
@@ -196,12 +205,7 @@ export function openShowcase(modal, initial, { select, sound }) {
       b.setAttribute('aria-pressed', +b.dataset.view === type)
     $('.show-motion').innerHTML =
       poses.map((label, i) => `<button data-pose="${i}">${label}</button>`).join('') +
-      actions
-        .map(
-          (k, i) =>
-            `<button class="pose-spell" data-pose="${i + 3}" aria-label="${def.skills[k].name}"><img src="${skillArt(type, k)}" alt=""><b>${skillKeys[k]}</b></button>`,
-        )
-        .join('')
+      actions.map((k, i) => spellButtons(type, k, i)).join('')
     busy.hidden = false
     busy.textContent = '加载英雄模型'
     try {
@@ -239,8 +243,11 @@ export function openShowcase(modal, initial, { select, sound }) {
   })
   listen(window, 'keydown', (e) => {
     if (e.repeat) return
-    const k = actions.findIndex((i) => 'Key' + skillKeys[i] === e.code)
-    if (k !== -1) perform(k + 3)
+    const i = actions.findIndex((k) => 'Key' + skillKeys[k] === e.code)
+    if (i !== -1) {
+      const repeat = pose === poses.length + i && heroes[type].skills[actions[i]].recast
+      perform((repeat ? firstRecast : poses.length) + i)
+    }
     if (e.code === 'Space') {
       e.preventDefault()
       perform(pose === 1 ? 0 : 1)
@@ -274,7 +281,9 @@ export function openShowcase(modal, initial, { select, sound }) {
       dt = Math.min(0.08, t - last)
     last = t
     const blend = 1 - Math.exp(-dt * 14)
-    const jump = pose === 6 || (type === 1 && pose === 5)
+    const second = pose >= firstRecast
+    const skill = actions[pose - (second ? firstRecast : poses.length)] ?? -1
+    const jump = skill === 2 || (type === 1 && skill === 1) || (second && skill === 0)
     const pullback = jump && zoom < 1.05
     scale += ((pullback ? 0.82 : zoom) - scale) * blend
     height += ((pullback ? 1.56 : focus) - height) * blend
@@ -285,9 +294,11 @@ export function openShowcase(modal, initial, { select, sound }) {
     if (spin) yaw += dt * 0.7
     if (actor) {
       actor.root.rotation.y = yaw
-      const skill = actions[pose - 3] ?? -1
-      const attack = pose < 2 ? 1 : Math.min(1, Math.max(0, (t - start) / (skill === 2 ? 1.05 : 0.68)))
-      actor.update(t, dt, { moving: pose === 1, attack, skill, hit: 0, dead: false })
+      const combo = type === 6 && pose === 2
+      const duration = combo ? 0.45 : skill === 2 ? 1.05 : 0.68
+      const progress = pose < 2 ? 1 : Math.max(0, (t - start) / duration)
+      const attack = Math.min(1, combo && progress >= 1 ? progress - 1 : progress)
+      actor.update(t, dt, { moving: pose === 1, attack, skill, second, hit: 0, dead: false })
       if (pose >= 2 && attack >= 1) perform(0)
     }
     renderer.render(scene, camera)

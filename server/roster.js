@@ -190,7 +190,11 @@ export function finishDraft(room) {
   completeTeam(room.seats.slice(0, 5).filter(Boolean))
   completeTeam(room.seats.slice(5).filter(Boolean))
   const seats = room.seats.map(publicSeat)
-  for (const p of seats) if (p && !p.connected) p.bot = true
+  for (const p of seats) {
+    if (!p) continue
+    if (p.bot && p.hero === 6 && p.lane === 1) p.spells = [0, 6]
+    if (!p.connected) p.bot = true
+  }
   room.sim = new Simulation(seats)
   room.phase = 'game'
 }

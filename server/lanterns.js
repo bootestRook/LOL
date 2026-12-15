@@ -1,4 +1,4 @@
-import { castTime, cooldown, heroes, kegCapacity, kegLink, rollAttack } from '../shared/data.js'
+import { cooldown, heroes, kegCapacity, kegLink, rollAttack } from '../shared/data.js'
 import { distSq, inside, mobile } from '../shared/aim.js'
 import { consumeSpellblade, primeSpellblade } from './spellblade.js'
 
@@ -184,12 +184,8 @@ function rain(sim, h, center, rank) {
 
 export function castArtisan(sim, h, index, end, rank, cost) {
   if (index === 1) return place(sim, h, end, rank)
-  const life = h._life
-  sim.after(castTime(h.type, index), () => {
-    if (h._life !== life) return
-    if (index === 0) return shot(sim, h, end, rank, cost)
-    if (index === 2) return rain(sim, h, end, rank)
-    h.stun = h._slow = h._slowTime = 0
-    sim.heal(h, h, 45 + 25 * (rank - 1) + 0.9 * h.ap + 0.13 * (h.maxHp - h.hp))
-  })
+  if (index === 0) return shot(sim, h, end, rank, cost)
+  if (index === 2) return rain(sim, h, end, rank)
+  h.stun = h.root = h._slow = h._slowTime = h.tideSlow = 0
+  sim.heal(h, h, 45 + 25 * (rank - 1) + 0.9 * h.ap + 0.13 * (h.maxHp - h.hp))
 }

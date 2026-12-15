@@ -1,6 +1,7 @@
 import { heroes } from '../../shared/data.js'
 import { drawSummoner } from './summons.js'
 import { drawArtisan, lanternRing } from './lanterns.js'
+import { drawTide } from './tides.js'
 
 const { sin, cos, PI, min, max, atan2 } = Math
 const tau = 2 * PI
@@ -13,9 +14,14 @@ const castLifetime = [
   [.54, .85, 1.02, .88],
   [.77, .93, 3.73, 1.15],
   [.25, .46, .25, .83],
+  [.92, .25, .25, .58],
 ]
 const spellLifetime = { flash: .53, heal: 1.5, barrier: .58, ghost: .8, ignite: .55, exhaust: .72, smite: .48, cleanse: .7 }
-export const castDuration = (e) => e.spell ? spellLifetime[e.spell] : castLifetime[e.type][e.skill]
+const secondLifetime = [.92, .52, 0, .6]
+export function castDuration(e) {
+  if (e.spell) return spellLifetime[e.spell]
+  return e.second ? secondLifetime[e.skill] : castLifetime[e.type][e.skill]
+}
 
 // The rim follows the exact server radius. Red edges warn about hostile zones.
 function field(b, e, glyph, x, y, radius, alpha, spin, harmful = true) {
@@ -343,6 +349,10 @@ export function drawCast(b, e, age, p) {
   const { type, skill } = e
   const { mode, radius } = heroes[type].skills[skill]
   const angle = atan2(e.ty-e.y, e.tx-e.x)
+  if (type === 6) {
+    if (skill === 0 && !e.second) corridor(b, e, radius, angle, clamp(1-age))
+    return drawTide(b, e, age, p, angle)
+  }
   if (type === 5 && skill === 2) field(b, e, 'gate', e.tx, e.ty, radius, 1, .19*(age-.25))
   else if (type === 5) drawArtisan(b, e, age, p, radius)
   else if (skill === 3 && type === 0) twinWind(b, e, radius, age, angle)

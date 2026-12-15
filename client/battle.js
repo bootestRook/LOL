@@ -95,6 +95,7 @@ export function createBattle(
     miniWorld: minimap.toWorld,
     getMe: () => me,
     getUnits: () => state.units,
+    getWards: () => state.wards,
     displayed: world.displayed,
     playerPosition: () => playerPosition,
     blocked: () => !!mode || ended,
@@ -148,13 +149,12 @@ export function createBattle(
     refreshHud()
     $('#wound').style.opacity = me.hp ? Math.max(0, (0.35 - me.hp / me.maxHp) * 2.3) : 0
     $('#field').classList.toggle('dead', !me.hp)
-    const msg = !me.hp
-      ? '复活倒计时　' + Math.ceil(me.respawn)
-      : me.recall
-        ? '正在回城　' + me.recall.toFixed(1)
-        : me.stun
-          ? '眩晕　' + me.stun.toFixed(1)
-          : ''
+    let msg = ''
+    if (!me.hp) msg = '复活倒计时　' + Math.ceil(me.respawn)
+    else if (me.airborne) msg = '击飞　' + me.airborne.toFixed(1)
+    else if (me.stun) msg = '眩晕　' + me.stun.toFixed(1)
+    else if (me.root) msg = '定身　' + me.root.toFixed(1)
+    else if (me.recall) msg = '正在回城　' + me.recall.toFixed(1)
     const status = $('#statusBox')
     status.hidden = !msg
     if (status.textContent !== msg) status.textContent = msg

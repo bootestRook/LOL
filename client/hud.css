@@ -167,6 +167,16 @@
   background: linear-gradient(#55c5ee, #1486d3 50%, #1162b2 54%, #114d8b);
   box-shadow: inset 0 1px #90e5ffb0;
 }
+#hud :is(#mymana, #targetmana).energy i {
+  background: linear-gradient(#ffe884, #d99924 49%, #af761d 54%, #815217);
+  box-shadow: inset 0 1px #fff0a9;
+}
+#hud .hud-bar.energy::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 70%;
+  background: linear-gradient(90deg, transparent calc(100% - 1px), #442c13b8 0) 0 0 / 25% 100%;
+}
 #hud .hud-bar b,
 #hud .hud-bar small {
   display: grid;
@@ -274,7 +284,7 @@
   border-color: #c6ffb2;
   box-shadow: 0 0 0.9em 0.16em #69ffae;
 }
-#hud #charges {
+#hud :is(#charges, #flurry) {
   position: absolute;
   display: grid;
   place-items: center;
@@ -291,6 +301,20 @@
   color: var(--cream);
   box-shadow: 0 0 0 1px var(--ink);
   pointer-events: none;
+}
+#hud #flurry {
+  font-size: 1.2em;
+  color: #c7fffc;
+  background:
+    linear-gradient(#123644, #091721) padding-box,
+    conic-gradient(#8efff4 var(--charged), #375666 0) border-box;
+}
+#hud .hud-slot .orb.recast {
+  border: 0.34em solid transparent;
+  background:
+    linear-gradient(#122c3c, #0b1922) padding-box,
+    conic-gradient(#94fff6 var(--recast), #244553 0) border-box;
+  box-shadow: 0 0 0 1px var(--ink), 0 0 0.76em #24ebe899;
 }
 #hud .cast.waiting:has(#charges) span {
   padding-bottom: 0.36em;
@@ -327,6 +351,17 @@
 }
 #hud .orb.dry span {
   background: #1257ea66;
+}
+#hud .energy .cast small {
+  color: #ffe699;
+  background: #251807db;
+}
+#hud .energy .cast.dry small {
+  color: #fff2d0;
+  background: #893515;
+}
+#hud .energy .cast.dry:not(.waiting) span {
+  background: #a3640a6e;
 }
 #hud .orb.waiting span {
   background: conic-gradient(#020b15df var(--left), #00132155 0);
@@ -581,6 +616,9 @@
 }
 #hud #friends span:last-child em {
   background: #36aaff;
+}
+#hud #friends span.energy em {
+  background: #ffc44b;
 }
 #hud #signals {
   position: absolute;
