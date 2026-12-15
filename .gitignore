@@ -1,0 +1,16 @@
+node_modules/
+/dist/
+/release/
+
+# Local production files, test captures and packaging directories.
+# Selected source assets and examples used by the documentation are tracked.
+/work/
+
+__pycache__/
+*.pyc
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

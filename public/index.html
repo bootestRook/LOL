@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#081a29" />
+    <title>云阙之战 · 天镜峡谷</title>
+    <link rel="icon" href="/crest.svg" />
+    <link rel="preload" href="/fonts/brush.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/art/valley.webp" as="image" />
+    <link rel="stylesheet" href="/game.css" />
+  </head>
+  <body>
+    <main id="menu">
+      <div id="splash"></div>
+      <div id="veil"></div>
+      <div id="motes"></div>
+      <header>
+        <div id="brand">
+          <img src="/crest.svg" alt="" />
+          <div>云阙之战<small>CLOUDREALM</small></div>
+        </div>
+        <nav id="tools"></nav>
+      </header>
+      <div id="front"></div>
+    </main>
+    <main id="match" hidden></main>
+    <div id="modal" hidden></div>
+    <div id="notice" role="status" hidden></div>
+    <div id="connection" hidden>连接中断，正在重连…</div>
+    <script type="module" src="/game.js"></script>
+  </body>
+</html>

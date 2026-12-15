@@ -1,0 +1,493 @@
+import { map, blocked, clearLine, pathfind } from '../shared/map.js'
+import { heroes, items, recommend, skillFor, manaCost, kegLink, upgradeCost } from '../shared/data.js'
+import { ward } from '../shared/vision.js'
+import { shotDamage } from './lanterns.js'
+
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+const health = (unit) => unit.hp / unit.maxHp
+const structure = (u) => u.kind === 'tower' || u.kind === 'core'
+const epic = (kind) => kind === 'dragon' || kind === 'titan'
+const idle = { x: 0, y: 0, attack: false }
+const canCast = (hero, i) => !hero.cd[i] && (i >= 4 || (hero.ranks[i] && hero.mana >= manaCost(hero, i)))
+// Easy / normal / hell decide every 400 / 200 / 100 ms with the same stats and vision.
+export const decisionFrames = [8, 4, 2]
+const easy = 0, hell = 2
+const builds = heroes.map((_, i) => recommend(i))
+const watchPoints = map.brush.filter(
+  (p) => map.river.some((r) => distance(p, r) < 14) ||
+    map.camps.some((c) => epic(c.kind) && distance(c, p) < ward.radius),
+)
+
+function best(list, cost) {
+  let result,
+    lowest = Infinity
+  for (const entry of list) {
+    const n = cost(entry)
+    if (n < lowest) {
+      lowest = n
+      result = entry
+    }
+  }
+  return result
+}
+
+function toward(from, to, length) {
+  const scale = length / (distance(from, to) || 1)
+  return { x: from.x + (to.x - from.x) * scale, y: from.y + (to.y - from.y) * scale }
+}
+
+// Team knowledge persists through deaths. Never query a hidden enemy or hidden camp to pick a goal.
+const scouting = new WeakMap()
+function intel(sim, team) {
+  if (!scouting.has(sim))
+    scouting.set(
+      sim,
+      [0, 1].map(() => ({
+        camps: map.camps.map((p) => ({ ...p, ready: sim.camps[p.kind].spawn })),
+      })),
+    )
+  return scouting.get(sim)[team]
+}
+
+export function signalBots(sim, team, kind, x, y) {
+  intel(sim, team).ping = { kind, x, y, until: sim.time + (kind === 'retreat' ? 3 : 8) }
+}
+
+function scout(sim, hero, monsters) {
+  const info = intel(sim, hero.team)
+  for (const camp of info.camps) {
+    // Epic timers are global on the minimap. Other camps have to be scouted.
+    if (epic(camp.kind)) camp.ready = sim.epicAt[camp.kind]
+    else if (monsters.some((m) => distance(m.home, camp) < 1)) camp.ready = sim.time
+    else if (camp.ready <= sim.time && distance(hero, camp) < 8) {
+      camp.ready = sim.time + sim.camps[camp.kind].respawn
+    }
+  }
+  return info
+}
+
+// Follow the road around its bend. Stop outside a tower until the friendly wave catches up.
+function advance(hero, lane, tower, friends) {
+  const road = hero.team ? map.lanes[lane].slice().reverse() : map.lanes[lane]
+  const end = road.indexOf(best(road, (p) => distance(p, tower)))
+  const segment = road.slice(0, end + 1)
+  const i = segment.indexOf(best(segment, (p) => distance(p, hero)))
+  if (i + 1 < end && distance(hero, tower) > 22) return road[i + 1]
+  const rally = toward(tower, road[end - 1], tower.range + 2.6 + (hero.lane === 4 ? 1.8 : 0))
+  if (!tower.locked || friends.some((u) => u.kind === 'minion' && u.lane === lane && distance(u, tower) < 24))
+    return rally
+  // Wait in cover for reinforcements instead of standing in full view of the next wave.
+  const cover = best(
+    map.brush.filter((p) => distance(p, tower) > tower.range + 4),
+    (p) => distance(p, rally),
+  )
+  return distance(cover, rally) < 9 ? cover : rally
+}
+
+function assignment(sim, hero, friends, buildings, enemies, info) {
+  const { team, lane: role } = hero
+  const home = map.cores[team]
+  const defenders = buildings.filter((u) => u.team === team)
+  const danger = best(
+    defenders.filter((u) => enemies.some((e) => distance(u, e) < 11)),
+    (u) => distance(home, u),
+  )
+  if (danger && (danger.kind === 'core' || distance(danger, hero) < 19 * danger.tier)) return danger
+
+  const ping = info.ping
+  if (ping?.until > sim.time && ping.kind !== 'retreat' && distance(ping, hero) < 47) return ping
+
+  // The jungler and the nearest lane pair rotate to the river. Let the other lane keep pushing.
+  const available = info.camps.filter((p) => p.ready <= sim.time)
+  const boss = best(
+    available.filter((p) => epic(p.kind) &&
+      (role === 1 || (p.kind === 'titan' ? [0, 2] : [3, 4]).includes(role))),
+    (p) => (p.kind === 'titan' ? 0 : 1),
+  )
+  // A solo-lane artisan can support the pit with R while farming silver.
+  const farming = hero.type === 5 && role !== 1 && !hero.upgrades.some(Boolean)
+  if (boss && health(hero) > 0.47 && (!danger || danger.tier === 1) && (!farming || distance(hero, boss) < 18))
+    return boss
+
+  if (role === 1 && sim.time < 190) {
+    const camp = best(
+      available.filter((p) => !epic(p.kind) && distance(p, home) < distance(p, map.cores[1 - team])),
+      (p) => distance(hero, p) + (p.kind === 'small' ? 8 : 0),
+    )
+    if (camp && (sim.time < 55 || distance(hero, camp) < 27)) return camp
+  }
+
+  const enemy = buildings.filter((u) => u.team !== team)
+  const core = enemy.find((u) => u.kind === 'core')
+  const fronts = map.lanes.map(
+    (_, lane) =>
+      best(
+        enemy.filter((u) => u.lane === lane),
+        (u) => u.tier,
+      ) || core,
+  )
+  // The five draft roles share three physical roads. Junglers roam from mid and supports open bot.
+  const roleLane = [0, 1, 1, 2, 2][role]
+  let lane = roleLane
+  if (role === 1 || sim.time > 240) {
+    // Prefer advancing waves and breaches. Include distance so the team won't rotate as one every tick.
+    lane = best([0, 1, 2], (i) => {
+      const tower = fronts[i]
+      const wave = friends.filter((m) => m.kind === 'minion' && m.lane === i)
+      const lead = best(wave, (m) => distance(m, tower))
+      return (
+        (lead ? Math.min(50, distance(lead, tower)) : 55) +
+        0.32 * distance(hero, tower) +
+        health(tower) * 6 -
+        12 * (tower.tier ?? 4) -
+        (i === roleLane ? 7 : 0)
+      )
+    })
+  }
+  const front = fronts[lane]
+  // During a long gap in allied waves, clear a nearby camp rather than dive the turret.
+  if (front.locked && distance(hero, front) < 21 &&
+      !friends.some(u => u.kind === 'minion' && u.lane === lane && distance(u, front) < 33)) {
+    const camp = best(available.filter(p => !epic(p.kind) && distance(p, hero) < 17), p => distance(hero, p))
+    if (camp) return camp
+  }
+  return advance(hero, lane, front, friends)
+}
+
+// Static walls belong to the map pathfinder. Towers can disappear during play, so steer around
+// their bases only on the next short leg of the route.
+function walk(hero, goal, buildings) {
+  if (distance(hero, goal) < 0.35) return { x: 0, y: 0 }
+  let step = clearLine(hero, goal, hero.r) ? goal : pathfind(hero, goal, hero.r)[0]
+  if (!step) return { x: 0, y: 0 }
+  for (const tower of buildings) {
+    const d = distance(hero, tower)
+    const r = tower.r + hero.r + 0.25
+    if (d > r + 3 || distance(step, tower) < r) continue
+    const v = toward(hero, step, 1)
+    const dx = v.x - hero.x,
+      dy = v.y - hero.y
+    const tx = tower.x - hero.x,
+      ty = tower.y - hero.y
+    const side = ty * dx - tx * dy
+    if (tx * dx + ty * dy <= 0 || Math.abs(side) > r) continue
+    const offset = (side >= 0 ? 1 : -1) * (r + 0.4)
+    step = { x: tower.x + dy * offset, y: tower.y - dx * offset }
+    break
+  }
+  const rate = Math.max(distance(hero, step), decisionFrames[hero.difficulty] * 0.05 * hero.speed)
+  return { x: (step.x - hero.x) / rate, y: (step.y - hero.y) / rate }
+}
+
+// Lead delayed strikes using positions observed on consecutive decisions. An enemy changing
+// direction, blinking, or slipping into a bush can still evade them.
+function aim(sim, hero, target, delay) {
+  const last = hero._brain.lastSeen
+  if (hero.difficulty === easy || !last || last.id !== target.id || target.stun) return target
+  const dt = sim.time - last.time
+  if (dt <= 0 || dt > 0.3 || distance(last, target) > dt * target.speed * 1.35) return target
+  const point = toward(target, last, -distance(last, target) * delay / dt)
+  return blocked(point.x, point.y, target.r) ? target : point
+}
+
+// Keep an anchor close enough to prime by hand. A fresh second lantern can
+// carry a blast past Q range without waiting for its own health to decay.
+function lanternOrder(sim, hero, target, enemies, kegs) {
+  if (hero._castLock || hero._swing) return
+  const [q, e, ult] = heroes[hero.type].skills
+  const cast = (skill, p) => ({ cast: { skill, x: p.x - hero.x, y: p.y - hero.y } })
+  if (canCast(hero, 2)) {
+    const foes = enemies.filter(u => u.kind === 'hero')
+    const fight = best(foes, u => {
+      const group = foes.filter(v => distance(u, v) <= ult.radius).length
+      const engaged = sim.heroes.some(h => h.team === hero.team && h.hp && distance(h, u) < 7)
+      return group > 1 || engaged || health(u) < 0.25 ? health(u) - group : Infinity
+    })
+    if (fight) return cast(2, aim(sim, hero, fight, 0.45))
+  }
+
+  const shoot = canCast(hero, 0)
+  const place = hero.charges && canCast(hero, 1)
+  const local = u => distance(hero, u)
+  const canHit = u => !hero.attackCd && local(u) <= hero.range + u.r
+  const own = kegs.filter(u => u.owner === hero.id && !u.lit)
+  const nearby = own.filter(u => local(u) <= q.range + u.r)
+  const detonate = best(nearby.filter(u => u.hp === 1 && (shoot || canHit(u))), local)
+  if (detonate && target && !structure(target)) {
+    const reaches = own.some(k => distance(k, detonate) <= kegLink && distance(k, target) <= e.radius + target.r)
+    if (reaches) return shoot ? cast(0, detonate) : { attack: true, target: detonate.id }
+    if (place && local(target) <= e.range + e.radius && distance(detonate, target) < kegLink + e.radius) {
+      const p = aim(sim, hero, target, 0.7)
+      return cast(1, toward(detonate, p, Math.min(distance(detonate, p), kegLink - 0.3)))
+    }
+  }
+  if (shoot) {
+    const damage = shotDamage(hero) + (hero.spellblade && !(hero._bladeReady > sim.time) ? hero.baseAtk : 0)
+    // A minion on its last sliver often dies during Q's windup and flight.
+    const lastHit = best(enemies.filter(u => u.hp <= damage && local(u) <= q.range + u.r),
+      u => u.kind === 'hero' ? 0 : damage - u.hp + 1)
+    if (lastHit) return cast(0, lastHit)
+  }
+  if (!target || structure(target) || local(target) > e.range + e.radius) return
+  if (place && !nearby.length) return cast(1, toward(hero, target, 1.7))
+  const prime = nearby.find(k => k.hp === 3 && canHit(k))
+  if (prime) return { attack: true, target: prime.id }
+  if (shoot && !nearby.length && target.kind !== 'minion' && local(target) <= q.range + target.r)
+    return cast(0, target)
+}
+
+function ability(sim, hero, target, allies, fleeing, movement, unsafe) {
+  const skills = heroes[hero.type].skills
+  const [q, e, ult, w] = skills
+  const ready = (i) => canCast(hero, i)
+  const cast = (skill, point = hero) => ({ skill, x: point.x - hero.x, y: point.y - hero.y })
+  const dashAway = (skill) => ({ skill, x: movement.x, y: movement.y })
+  const d = target ? distance(hero, target) : Infinity
+  const fight = target?.kind === 'hero' || epic(target?.type)
+  if (hero.type === 5 && ready(3) && (health(hero) < 0.45 || (fleeing && hero._slow))) return cast(3)
+  let flash
+  for (let slot = 4; slot <= 5; slot++) {
+    if (!ready(slot)) continue
+    const { spell, range, radius } = skillFor(hero, slot)
+    if (spell === 'flash') flash = slot
+    if (spell === 'heal') {
+      const hurt = best(allies.filter(a => distance(hero, a) < radius), health)
+      if (health(hero) < 0.31 || (health(hurt) < 0.36 && fight)) return cast(slot)
+    }
+    if (spell === 'barrier' && health(hero) < 0.38 && (fight || unsafe(hero))) return cast(slot)
+    if (spell === 'ghost' && fleeing && d < 9) return cast(slot)
+    if (spell === 'cleanse' && (hero.buffs.ignite || hero.buffs.exhaust)) return cast(slot)
+    if (!target || d > range + target.r) continue
+    if (spell === 'smite' && target.kind === 'monster' && target.hp <= 420 + 30 * hero.level) return cast(slot, target)
+    if (target.kind !== 'hero') continue
+    if (spell === 'ignite' && health(target) < 0.4 && !target.buffs.ignite) return cast(slot, target)
+    if (spell === 'exhaust' && health(hero) < 0.65 && !target.buffs.exhaust) return cast(slot, target)
+  }
+  if (flash && fleeing && (d < 7 || unsafe(hero))) {
+    const dest = toward(hero, { x: hero.x + movement.x, y: hero.y + movement.y }, skillFor(hero, flash).range)
+    if (!blocked(dest.x, dest.y, hero.r) && !unsafe(dest)) return cast(flash, dest)
+  }
+
+  if (hero.type === 5) return
+  if (hero.type === 4) {
+    const ally = best(allies.filter(a => distance(hero, a) < e.range), health)
+    if (ready(1) && health(ally) < 0.8) return cast(1, ally)
+    if (ready(2) && ((fight && d < ult.radius) || (health(ally) < 0.54 && distance(hero, ally) < ult.radius)))
+      return cast(2)
+    if (ready(3) && (fleeing || (fight && health(ally) < 0.87))) return cast(3, ally)
+  }
+  if (fleeing && d < 10 && (hero.type === 0 || hero.type === 3) && ready(0)) return dashAway(0)
+  if (hero.type === 1 && ready(1) && ((fleeing && d < 8) || (fight && d <= e.radius + 0.45))) return dashAway(1)
+  if (hero.type === 2 && ready(3) && fight && (d < w.radius + 0.5 || (fleeing && d < 7))) return cast(3)
+  if (hero.type === 3 && ready(1) && fight && d < 7) return cast(1)
+  if (!target || structure(target)) return
+  if (!fight && hero.mana < hero.maxMana * 0.35) return
+
+  const reach = hero.range + target.r
+  if (hero.difficulty !== easy && !fleeing && flash && target.kind === 'hero' && health(target) < 0.19 && health(hero) > 0.45 &&
+      d > reach + 1.2 && d < reach + skillFor(hero, flash).range - 0.25) {
+    const dest = toward(hero, target, d - reach + 0.25)
+    if (!blocked(dest.x, dest.y, hero.r) && !unsafe(dest)) return cast(flash, dest)
+  }
+
+  if (hero.type === 0) {
+    if (ready(2) && fight && d <= ult.range && (health(target) < 0.64 || fleeing))
+      return cast(2, aim(sim, hero, target, 0.27))
+    if (ready(1) && d <= e.radius + target.r) return cast(1)
+    if (ready(3) && d <= w.range && (fight || target.kind === 'monster'))
+      return cast(3, aim(sim, hero, target, 0.22))
+  }
+  if (hero.type === 0 || hero.type === 3) {
+    if (hero.type === 3 && ready(3) && d <= w.radius && !target.stun) return cast(3)
+    if (fleeing) return
+    if (hero.type === 3 && ready(2) && fight && d <= ult.range + 1 && !unsafe(target)) return cast(2, target)
+    if (ready(0) && d > 2 && d <= q.range + target.r && !unsafe(toward(hero, target, q.range)))
+      return cast(0, target)
+    return
+  }
+  if (hero.type === 2 && ready(1) && fight && d < e.range && !target.stun) return cast(1, target)
+  if (hero.type !== 4 && ready(2) && fight && d <= ult.range)
+    return cast(2, aim(sim, hero, target, 0.32))
+  if (hero.type === 1 && ready(3) && fight && d <= w.range)
+    return cast(3, aim(sim, hero, target, 0.5))
+  if (ready(0) && d <= q.range + target.r)
+    return cast(0, aim(sim, hero, target, hero.type === 2 ? 0.3 : 0.15))
+}
+
+// Only rank visible targets. A finish or a teammate's focus takes priority
+// only when we can attack from here, so it never encourages a tower dive.
+function targetCost(hero, unit, allies) {
+  const d = distance(hero, unit)
+  if (hero.difficulty === easy) return d
+  const champion = unit.kind === 'hero'
+  if (hero.difficulty === hell && d <= hero.range + unit.r) {
+    const hit = hero.atk * (hero.buffs.exhaust ? 0.65 : 1) * (1 - (unit.armor || 0))
+    if (unit.hp + unit.shield <= Math.round(hit)) return health(unit) - 3
+    if (champion && allies.some(a => a !== hero && a.target === unit.id)) return health(unit) - 2
+  }
+  return d + (champion ? 5 : 1) * health(unit)
+}
+
+export function think(sim, hero) {
+  if (sim.winner !== null || hero.hp <= 0 || hero.recall > 0) return idle
+  if (hero.stun > 0) {
+    if (hero.type === 5 && canCast(hero, 3)) return { ...idle, cast: { skill: 3, x: 0, y: 0 } }
+    for (let slot = 4; slot <= 5; slot++) {
+      if (!hero.cd[slot] && skillFor(hero, slot).spell === 'cleanse') return { ...idle, cast: { skill: slot, x: 0, y: 0 } }
+    }
+    return idle
+  }
+  const brain = (hero._brain ??= { recover: false, retreatUntil: 0 })
+  const friends = [],
+    enemies = [],
+    kegs = [],
+    monsters = [],
+    buildings = []
+  for (const u of sim.units) {
+    if (u.hp <= 0) continue
+    if (u.kind === 'keg') {
+      if (u.owner === hero.id || (u.team !== hero.team && sim.visible(hero.team, u))) kegs.push(u)
+    } else if (structure(u)) buildings.push(u)
+    else if (u.team === hero.team) friends.push(u)
+    else if (sim.visible(hero.team, u)) (u.kind === 'monster' ? monsters : enemies).push(u)
+  }
+  const info = scout(sim, hero, monsters)
+  const spawn = map.spawns[hero.team]
+  const local = (u) => distance(hero, u)
+  const hostile = buildings.filter((u) => u.team !== hero.team)
+  const unsafe = (p) =>
+    hostile.some(
+      (t) =>
+        distance(t, p) < t.range + hero.r + 0.5 &&
+        (t.locked ||
+          t.target === hero.id ||
+          !friends.some((u) => u.kind === 'minion' && distance(t, u) <= t.range + u.r)),
+    )
+  const allies = friends.filter((u) => u.kind === 'hero' && local(u) < 12)
+  const threats = enemies.filter((u) => u.kind === 'hero' && local(u) < 12)
+  const cost = (u) => targetCost(hero, u, allies)
+  const enemy = best(threats, cost)
+  const outmatched = enemy && (enemy.level > hero.level + 1 || threats.length > allies.length)
+  const cover = best(
+    buildings.filter((t) => t.team === hero.team && local(t) < 12),
+    local,
+  )
+  const defending = cover && enemies.some((u) => local(u) < 12)
+  const mana = hero.mana / hero.maxMana
+  const next = builds[hero.type].find(i => !hero.items.includes(i))
+  const affordable = next !== undefined && hero.items.length < 6 && hero.gold >= items[next].cost
+  const upgrade = hero.type === 5 && hero.silver >= upgradeCost ? [1, 0, 2].find(i => !hero.upgrades[i]) : undefined
+  if (upgrade !== undefined && local(spawn) < 5.5) return { ...idle, upgrade }
+  if (health(hero) < 0.25 && !defending) brain.recover = true
+  if (health(hero) > 0.93 || defending) brain.recover = false
+  if (local(spawn) < 5.5 && (health(hero) < 0.93 || mana < 0.88 || affordable) && !defending) return idle
+
+  const order = assignment(sim, hero, friends, buildings, enemies, info)
+  // Finish a nearby wave or objective before returning to the shop. Recall also doubles
+  // as a faster route home when the enemy reaches the core on the opposite side of the map.
+  const quiet = !enemies.some(u => local(u) < 13) &&
+    !monsters.some(u => u.target === hero.id) && !unsafe(hero)
+  if (quiet && local(spawn) > 14) {
+    const shop = upgrade !== undefined || (affordable && hero.gold >= 1100)
+    const pushing = hostile.some(t => !t.locked && local(t) < 21)
+    const emergency = order.kind === 'core' && local(order) > 40
+    if (emergency || brain.recover || (!pushing && !epic(order.kind) && (shop || mana < 0.19)))
+      return { ...idle, recall: true }
+  }
+
+  if (unsafe(hero) || (outmatched && !defending && health(hero) < 0.84)) brain.retreatUntil = sim.time + 1.1
+  if (
+    info.ping?.kind === 'retreat' &&
+    info.ping.until > sim.time &&
+    local(info.ping) < 23 &&
+    cover?.kind !== 'core'
+  )
+    brain.retreatUntil = info.ping.until
+  const fleeing = brain.recover || brain.retreatUntil > sim.time
+  // Fast decisions can otherwise cancel a basic attack just before its release.
+  if (hero.difficulty === hell && !fleeing && hero._swing && sim.visible(hero.team, hero._swing.target))
+    return { ...idle, attack: true, target: hero._swing.target.id }
+  const tower = best(
+    hostile.filter((t) => !t.locked && local(t) < 13 && !unsafe(t)),
+    local,
+  )
+  const canReach = (u) => local(u) <= hero.range + u.r || !unsafe(toward(u, hero, hero.range + u.r - 0.7))
+  const wave = best(
+    enemies.filter((u) => u.kind === 'minion' && local(u) < 10 && canReach(u)),
+    cost,
+  )
+  const monster = best(
+    monsters.filter((m) => (distance(m.home, order) < 8 || m.target === hero.id) && local(m) < 14),
+    local,
+  )
+  const duel = enemy && canReach(enemy) ? enemy : null
+  const breakSiege = cover && wave && distance(wave, cover) < cover.range + 2
+  // A nearby steal takes precedence even when the hero was rotating to the other pit.
+  const secure = best(
+    monsters.filter((m) => epic(m.type) && health(m) < 0.23 && local(m) < hero.range + 4),
+    local,
+  )
+  const target = breakSiege ? wave : tower || secure || duel || monster || wave
+  let goal = order
+  let attack = false
+  if (fleeing) {
+    goal = spawn
+    attack = !!enemy && local(enemy) <= hero.range + enemy.r
+  } else if (target) {
+    const reach = hero.range + target.r
+    const d = local(target)
+    const rangedDuel = hero.difficulty !== easy && target.kind === 'hero' && hero.range > 5
+    const keep = rangedDuel && (hero.difficulty === hell
+      ? target.range < hero.range && d < reach - 0.4
+      : target.range < 4 && d < reach - 1.3)
+    goal = keep ? toward(target, hero, reach) : d > reach ? toward(target, hero, reach - 0.8) : hero
+    // Close the gap during melee attack recovery before a fleeing opponent leaves reach.
+    if (hero.difficulty === hell && target.kind === 'hero' && hero.range < 4 && hero.attackCd && d <= reach)
+      goal = toward(target, hero, hero.r + target.r)
+    // Enter the den rather than dragging an epic beyond its leash and resetting its health.
+    if (epic(target.type) && local(target.home) > 7) goal = target.home
+    // Ranged heroes reposition between attacks, retaining enough reach to finish the shot.
+    if (goal === hero && rangedDuel && hero.attackCd > 0.35) {
+      const side = (Math.floor(sim.time / 1.2) + hero.id) % 2 ? 1 : -1
+      const dodge = toward(hero, {
+        x: hero.x + (hero.y - target.y) * side,
+        y: hero.y + (target.x - hero.x) * side
+      }, 1.7)
+      if (clearLine(hero, dodge, hero.r)) goal = dodge
+    }
+    if (blocked(goal.x, goal.y)) goal = keep ? spawn : target
+    if (unsafe(goal)) goal = hero
+    attack = d <= reach
+  }
+  const motion = walk(hero, goal, buildings)
+  const focus = fleeing ? enemy : target
+  const input = {
+    ...motion,
+    attack,
+    target: attack ? focus.id : null,
+    priority: focus && structure(focus) ? 'tower' : focus?.kind === 'hero' ? 'hero' : 'minion',
+  }
+  const aimAt = fleeing ? enemy : (breakSiege && enemy) || target || enemy
+  const skill = ability(sim, hero, aimAt, allies, fleeing, motion, unsafe)
+  if (!skill && kegs.length) {
+    const swing = hero._swing?.target
+    if (swing?.kind === 'keg') return { ...idle, attack: true, target: swing.id }
+    const deny = !hero.attackCd && !hero._castLock && kegs.find(k =>
+      k.team !== hero.team && k.hp === 1 && local(k) <= hero.range + k.r)
+    if (deny) return { ...idle, attack: true, target: deny.id }
+  }
+  if (!skill && hero.type === 5) {
+    const action = lanternOrder(sim, hero, aimAt, enemies, kegs)
+    if (action) Object.assign(input, action)
+  }
+  if (aimAt) brain.lastSeen = { id: aimAt.id, x: aimAt.x, y: aimAt.y, time: sim.time }
+  if (skill) input.cast = skill
+  if (quiet && !fleeing && !target && !input.cast && !hero.attackCd && !hero.wardCd) {
+    const spot = watchPoints.find(
+      (p) => local(p) <= ward.range && (p.x - hero.x) * motion.x + (p.y - hero.y) * motion.y > 0 &&
+        !sim.heroes.some((h) => h.team === hero.team && h.ward && distance(p, h.ward) < ward.radius),
+    )
+    if (spot) input.ward = spot
+  }
+  return input
+}

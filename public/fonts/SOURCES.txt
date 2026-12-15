@@ -1,0 +1,24 @@
+云阙之战字体来源及许可
+
+brush.woff2
+Ma Shan Zheng Regular, 400, Version 2.003
+Copyright 2018 The MaShanZheng Project Authors (https://github.com/googlefonts/mashanzheng)
+https://fonts.google.com/specimen/Ma+Shan+Zheng
+https://fonts.gstatic.com/s/mashanzheng/v18/NaPecZTRCLxvwo41b4gvzkXaRMQ.ttf
+work/fonts/mashanzheng-static.ttf
+https://raw.githubusercontent.com/google/fonts/main/ofl/mashanzheng/OFL.txt
+brush-OFL.txt
+
+serif.woff2
+Noto Serif SC Bold, 700, Version 2.003
+(c) 2017-2024 Adobe (http://www.adobe.com/).
+Copyright 2012 Google Inc. All Rights Reserved.
+https://fonts.google.com/specimen/Noto+Serif+SC
+https://fonts.gstatic.com/s/notoserifsc/v36/H4cyBXePl9DZ0Xe7gG9cyOj7uK2-n-D2rd4FY7RlrCWv.ttf
+work/fonts/notoserifsc-static.ttf
+https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifsc/OFL.txt
+serif-OFL.txt
+
+这两份字体均根据 SIL Open Font License 1.1 分发。
+项目使用 tools/fonts.py 提取界面所需字符并转为 WOFF2 格式。
+完整许可与字体文件存放在同一目录。

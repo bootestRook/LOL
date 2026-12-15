@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+<defs>
+<radialGradient id="sky" cx=".46" cy=".72" r=".72"><stop offset="0%" stop-color="#d82702"/><stop offset="33%" stop-color="#7e0717"/><stop offset="67%" stop-color="#340218"/><stop offset="100%" stop-color="#130415"/></radialGradient>
+<radialGradient id="glow"><stop offset="0%" stop-color="#ffffd9"/><stop offset="25%" stop-color="#ff6110" stop-opacity=".75"/><stop offset="50%" stop-color="#ff6110" stop-opacity=".26"/><stop offset="75%" stop-color="#ff6110" stop-opacity=".08"/><stop offset="100%" stop-color="#ff6110" stop-opacity="0"/></radialGradient>
+<g id="star"><circle cx="0" cy="0" r="21" fill="url(#glow)"/><path d="M0-15Q.8-1 11 0Q.9.8 0 15Q-1 1 -11 0Q-1-1 0-15" fill="#fff"/></g>
+<linearGradient id="flame" x2="0" y2="1"><stop offset="0%" stop-color="#ffee60"/><stop offset="20%" stop-color="#ff6912"/><stop offset="40%" stop-color="#e31105"/><stop offset="60%" stop-color="#ff4200"/><stop offset="80%" stop-color="#ffae03"/><stop offset="100%" stop-color="#dc1504"/></linearGradient>
+<linearGradient id="fire" x2="0" y2="1"><stop offset="0%" stop-color="#fff762"/><stop offset="25%" stop-color="#ffec07"/><stop offset="50%" stop-color="#ffa300"/><stop offset="75%" stop-color="#ff4b00"/><stop offset="100%" stop-color="#ffd910"/></linearGradient>
+<linearGradient id="heat" x2="0" y2="1"><stop offset="0%" stop-color="#ffe253"/><stop offset="25%" stop-color="#fffb89"/><stop offset="50%" stop-color="#fffff0"/><stop offset="75%" stop-color="#fffad4"/><stop offset="100%" stop-color="#ffae00"/></linearGradient>
+<linearGradient id="coal" x2="0" y2="1"><stop offset="0%" stop-color="#ee2507"/><stop offset="50%" stop-color="#610817"/><stop offset="100%" stop-color="#390113"/></linearGradient>
+<linearGradient id="haze"><stop offset="0%" stop-color="#ff2502" stop-opacity="0"/><stop offset="20%" stop-color="#ff6903"/><stop offset="40%" stop-color="#ffff46"/><stop offset="60%" stop-color="#fff463"/><stop offset="80%" stop-color="#ff5604"/><stop offset="100%" stop-color="#ff2e00" stop-opacity="0"/></linearGradient>
+</defs>
+<rect width="160" height="160" fill="url(#sky)"/>
+<path d="M-6 128C33 139 7 100 10 84Q15 106 29 112C-1 56 29 56 50 8Q35 66 49 60C57 6 100 40 89-14C123 25 87 33 110 55Q119 54 132 31C120 64 141 57 130 112Q148 93 148 77Q171 137 124 155L56 177L-9 150Z" fill="#cd130a" opacity="0.54"/>
+<path d="M-5 60Q9 54 16 22Q21 53 13 64L10 55L-1 84ZM24 28Q23 18 49-12L38 18L34 12ZM118 39Q117 23 129 10Q146 0 157-11Q154 8 136 11Q139 18 123 34L126 20ZM149 81Q137 46 168 25L158 49L152 42Z" fill="#c92702" opacity="0.66"/>
+<path d="M-9 126Q7 160 62 162Q33 148 14 115Q30 127 27 103Q20 79 43 53Q34 84 52 82C37 33 96 37 79 2C129 36 79 36 99 77Q120 60 111 40Q151 79 125 108Q152 108 152 67Q170 122 124 145L95 167L25 163Z" fill="url(#flame)"/>
+<path d="M-6 101L12 116Q17 109 5 93L5 99L-3 73Z M23 61Q6 65 41 20L29 51L28 42ZM135 69L132 49L143 32Q148 46 136 53L142 52ZM65 26Q45 15 75-6L64 14L70 14Z" fill="url(#flame)"/>
+<path d="M45 141C8 110 53 97 36 71Q47 78 53 98Q66 90 57 69C48 41 91 38 85 14C112 48 66 46 98 93Q108 56 124 57Q111 75 125 92Q130 108 118 119L143 103Q130 154 82 154Q51 154 25 127Z" fill="url(#fire)"/>
+<path d="M35 121Q28 112 41 96Q37 104 50 114Q40 84 65 72Q59 85 77 95Q94 79 76 59Q79 49 90 42C73 66 122 71 98 114Q111 106 117 87Q135 124 89 147Q58 152 35 121Z" fill="#ff7804"/>
+<path d="M47 117C47 95 77 98 62 55Q71 43 80 41C56 65 97 82 94 108Q112 96 116 79Q144 120 80 151Q57 150 34 106Z" fill="url(#fire)"/>
+<path d="M74 19C64 37 35 51 55 81C45 56 71 44 74 19ZM81 67Q109 51 85 8Q104 41 81 67ZM132 81Q136 111 109 121Q143 112 132 81Z" fill="#ffec4c"/>
+<circle cx="80" cy="116" r="62" fill="url(#glow)"/>
+<path d="M81 149Q31 136 52 92Q51 107 66 110C82 95 57 86 84 55C73 90 112 85 95 122Q113 113 115 95Q129 128 81 149Z" fill="url(#heat)"/>
+<path d="M62 130Q75 132 82 96Q85 122 101 127L81 144Z" fill="#fff"/>
+<path d="M-2 119L30 139L47 144L38 138L83 154L134 141L124 148L167 126L165 166H-3Z" fill="url(#coal)"/>
+<path d="M-1 151Q55 155 79 141Q144 142 169 113Q144 149 113 155L123 146Q65 169 -1 151Z" fill="url(#haze)"/>
+<path d="M-3 127Q75 178 159 127" fill="none" stroke="#ffac0d" stroke-width="1.2"/>
+<path d="M14 141L4 150L-1 141L7 135ZM23 158L33 145L48 160ZM124 155L145 143L139 158L165 137V166L124 167Z" fill="#2d0712"/>
+<path d="M27 65L24 75L19 82L20 70ZM121 29L134 13L129 27L122 32ZM44 28L51 18L50 29L42 35ZM151 66L158 53L157 66L149 74ZM18 103L21 112L15 109L9 96ZM113 47L119 45L118 56ZM104 8L108 3L112 17ZM51 138L28 128L22 124ZM68 48L67 57L62 63Z" fill="url(#fire)"/>
+<use href="#star" transform="translate(80 135) rotate(0) scale(1.42 1.42)"/>
+<use href="#star" transform="translate(49 114) rotate(0) scale(0.65 0.65)"/>
+<use href="#star" transform="translate(92 56) rotate(0) scale(0.71 0.71)"/>
+<use href="#star" transform="translate(131 114) rotate(0) scale(0.53 0.53)"/>
+<use href="#star" transform="translate(73 28) rotate(0) scale(0.68 0.68)"/>
+<use href="#star" transform="translate(115 93) rotate(0) scale(0.54 0.54)"/>
+<use href="#star" transform="translate(48 65) rotate(0) scale(0.52 0.52)"/>
+<path d="M3 1l.6 -1 .6 1 -.6 1zM50 68l.6 -1 .6 1 -.6 1zM97 135l.6 -1 .6 1 -.6 1zM144 45l.6 -1 .6 1 -.6 1zM40 112l.6 -1 .6 1 -.6 1zM87 22l.6 -1 .6 1 -.6 1zM134 89l.6 -1 .6 1 -.6 1zM30 156l.6 -1 .6 1 -.6 1zM77 66l.6 -1 .6 1 -.6 1zM124 133l.6 -1 .6 1 -.6 1zM20 43l.6 -1 .6 1 -.6 1zM67 110l.6 -1 .6 1 -.6 1zM114 20l.6 -1 .6 1 -.6 1zM10 87l.6 -1 .6 1 -.6 1zM57 154l.6 -1 .6 1 -.6 1zM104 64l.6 -1 .6 1 -.6 1zM151 131l.6 -1 .6 1 -.6 1zM47 41l.6 -1 .6 1 -.6 1zM94 108l.6 -1 .6 1 -.6 1zM141 18l.6 -1 .6 1 -.6 1zM37 85l.6 -1 .6 1 -.6 1zM84 152l.6 -1 .6 1 -.6 1zM131 62l.6 -1 .6 1 -.6 1zM27 129l.6 -1 .6 1 -.6 1zM74 39l.6 -1 .6 1 -.6 1zM121 106l.6 -1 .6 1 -.6 1zM17 16l.6 -1 .6 1 -.6 1zM64 83l.6 -1 .6 1 -.6 1zM111 150l.6 -1 .6 1 -.6 1zM7 60l.6 -1 .6 1 -.6 1zM54 127l.6 -1 .6 1 -.6 1zM101 37l.6 -1 .6 1 -.6 1zM148 104l.6 -1 .6 1 -.6 1zM44 14l.6 -1 .6 1 -.6 1zM91 81l.6 -1 .6 1 -.6 1zM138 148l.6 -1 .6 1 -.6 1zM34 58l.6 -1 .6 1 -.6 1zM81 125l.6 -1 .6 1 -.6 1zM128 35l.6 -1 .6 1 -.6 1zM24 102l.6 -1 .6 1 -.6 1zM71 12l.6 -1 .6 1 -.6 1zM118 79l.6 -1 .6 1 -.6 1zM14 146l.6 -1 .6 1 -.6 1zM61 56l.6 -1 .6 1 -.6 1z" fill="#ffeb41" opacity="0.65"/>
+</svg>

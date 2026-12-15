@@ -1,0 +1,15 @@
+first      0.819s  -17.01 LUFS  -7.15 dBTP  一血！
+double     0.801s  -16.99 LUFS  -5.25 dBTP  双杀！
+triple     0.783s  -17.02 LUFS  -6.18 dBTP  三杀！
+quadra     0.778s  -17.01 LUFS  -6.62 dBTP  四杀！
+penta      0.914s  -16.98 LUFS  -5.20 dBTP  五杀！
+shutdown   0.781s  -17.01 LUFS  -6.48 dBTP  终结！
+ace        0.846s  -16.97 LUFS  -7.16 dBTP  团灭！
+rampage    1.125s  -17.00 LUFS  -5.57 dBTP  大杀特杀！
+spree      1.127s  -17.00 LUFS  -6.41 dBTP  势不可挡！
+legendary  0.861s  -16.99 LUFS  -6.66 dBTP  超神！
+kill       1.462s  -16.96 LUFS  -6.23 dBTP  你击杀了敌人！
+death      1.286s  -16.97 LUFS  -6.79 dBTP  你已阵亡！
+ally       1.587s  -16.99 LUFS  -5.57 dBTP  敌方英雄被击杀！
+foe        1.569s  -17.01 LUFS  -5.95 dBTP  我方英雄阵亡！
+execute    0.862s  -16.97 LUFS  -7.72 dBTP  处决！

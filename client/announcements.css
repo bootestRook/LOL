@@ -1,0 +1,226 @@
+/* A single strip between the target panel and the scoreboard. */
+#killBanner {
+  --blue: #83eaff;
+  --red: #ff9885;
+  position: absolute;
+  z-index: 3;
+  top: 6.3dvh;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  font: 700 clamp(13px, min(1.64vw, 3dvh), 34px)/1.1 var(--serif);
+  text-align: center;
+  white-space: nowrap;
+  color: var(--gold);
+  text-shadow: 0 2px 3px #000, 0 0 6px #06131d;
+}
+#killBanner:not(:empty) + #alert {
+  top: 17.8dvh;
+}
+#killBanner > div {
+  --glow: var(--blue);
+  --other: var(--red);
+  --aura: #1687ad;
+  --base: #051822;
+  --lit: #ffe7ae;
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: space-between;
+  height: 3em;
+  width: 16.3em;
+  isolation: isolate;
+  animation: kill-fade 2.8s ease-in both;
+}
+#killBanner .foe {
+  --glow: var(--red);
+  --other: var(--blue);
+  --aura: #b63220;
+  --base: #290c13;
+  --lit: #ffd4b8;
+}
+#killBanner > div::before,
+#killBanner > div::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+}
+#killBanner > div::before {
+  inset: -0.32em -2.2em;
+  background: radial-gradient(ellipse, var(--base) 33%, var(--aura) 52%, transparent 71%);
+  opacity: 0.72;
+}
+#killBanner > div::after {
+  inset: 0.16em -1.9em;
+  background:
+    radial-gradient(ellipse at bottom, var(--aura), transparent 48%) center bottom / 100% 0.85em no-repeat,
+    linear-gradient(90deg, transparent, var(--base) 19% 81%, transparent);
+  border-block: max(1px, 0.07em) solid;
+  border-image: linear-gradient(90deg, transparent 1%, #d5a75d 18%, #a58550 36%, #fff4cb, #a58550 64%, #d5a75d 82%, transparent 99%) 1;
+  box-shadow: 0 0.4em 0.7em -0.6em #000;
+}
+#killBanner .kill-face {
+  --rim: var(--glow);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.94em;
+  aspect-ratio: 1;
+  padding: 0.12em;
+  border-radius: 50%;
+  background: linear-gradient(150deg, #ffebb4, #b07f3e 38%, #594325 64%, #f5d594);
+  color: var(--rim);
+  box-shadow: 0 0 0 1px #1c140c, 0 2px 6px #000a;
+  position: relative;
+}
+#killBanner .kill-face::before {
+  content: '';
+  position: absolute;
+  inset: -0.16em;
+  border-radius: 50%;
+  background: conic-gradient(from 22deg, transparent 30%, var(--rim) 52% 81%, transparent 96%);
+  z-index: -1;
+  filter: drop-shadow(0 0 0.17em var(--rim));
+}
+#killBanner .kill-face img,
+#killBanner .kill-face .ico {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 1px solid #0c1018;
+  object-fit: cover;
+  background: var(--base);
+}
+#killBanner .kill-face .ico {
+  padding: 0.48em;
+}
+#killBanner .victim {
+  --rim: var(--other);
+}
+#killBanner .victim::before {
+  transform: scaleX(-1);
+}
+#killBanner .victim img {
+  filter: saturate(0.48) brightness(0.88);
+}
+#killBanner .victim::after {
+  content: '';
+  position: absolute;
+  bottom: -0.28em;
+  right: 0.25em;
+  width: 0.34em;
+  height: 1.52em;
+  transform: rotate(42deg);
+  clip-path: polygon(60% 0, 100% 72%, 20% 100%, 0 32%);
+  background: linear-gradient(90deg, #741014, #ff5144 38%, #ffe2af 52%, #f52724 73%);
+}
+#killBanner .kill-copy {
+  flex: 1;
+  letter-spacing: 0.04em;
+}
+#killBanner b {
+  color: var(--glow);
+  margin: 0 0.26em;
+}
+#killBanner b:last-child {
+  color: var(--other);
+}
+#killBanner strong {
+  display: block;
+  font-size: 1.25em;
+  color: var(--lit);
+  letter-spacing: 0.14em;
+  padding-left: 0.14em;
+  text-shadow: 0 2px 0 #653612, 0 0 0.55em #f9c85869;
+}
+#killBanner small {
+  display: block;
+  margin-top: 0.25em;
+  font-size: max(11px, 0.64em);
+  color: #f6eee2;
+}
+#killBanner .kill-crest {
+  position: absolute;
+  z-index: 1;
+  width: 5em;
+  top: calc(100% - 0.22em);
+  left: 50%;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 1px 1px #281605);
+}
+#killBanner .ace {
+  justify-content: center;
+  width: 12em;
+}
+#killBanner .ace strong,
+#killBanner [data-cue="penta"] strong {
+  font-size: 1.44em;
+  text-shadow: 0 2px 0 #723a0a, 0 0 0.38em #ffb531;
+}
+@keyframes kill-fade {
+  0%, 100% { opacity: 0; }
+  5%, 84% { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #killBanner > div {
+    animation: kill-fade 2.8s ease-in both, kill-arrive 340ms ease-out;
+  }
+  #killBanner strong {
+    animation: kill-title 360ms ease-out;
+  }
+  @keyframes kill-arrive {
+    0% { transform: scaleX(0.72); filter: brightness(2.6); }
+    48% { transform: scaleX(1.03); }
+    100% { transform: none; filter: none; }
+  }
+  @keyframes kill-title {
+    from { transform: scale(1.38); opacity: 0; }
+    58% { transform: scale(0.96); opacity: 1; }
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  #killBanner {
+    top: 2.8dvh;
+    left: 52.5%;
+    font-size: min(1.82vw, 3.65dvh);
+  }
+  #killBanner:not(:empty) + #alert {
+    top: 16.8dvh;
+    font-size: 1.08em;
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-width: 760px),
+       (pointer: coarse) and (orientation: landscape) and (max-aspect-ratio: 1.95) {
+  #killBanner {
+    left: 57%;
+    top: max(38px, 10dvh);
+    font-size: min(2.05vw, 3.8dvh);
+  }
+  #killBanner:not(:empty) + #alert {
+    top: calc(max(38px, 10dvh) + min(8vw, 14.8dvh));
+    left: 55%;
+  }
+}
+@media (orientation: portrait) {
+  #killBanner {
+    top: max(158px, 20dvh);
+    left: 50%;
+    font-size: min(4.25vw, 2.2dvh);
+  }
+  #killBanner:not(:empty) + #alert {
+    top: calc(max(158px, 20dvh) + 8.5dvh);
+  }
+  #killBanner:not(:empty) ~ #orientation {
+    display: none;
+  }
+}
+@media (pointer: coarse) and (orientation: portrait) and (min-width: 540px) {
+  #killBanner {
+    left: 61%;
+    top: max(20dvh, 26.5vw);
+    font-size: min(3vw, 2.15dvh);
+  }
+  #killBanner:not(:empty) + #alert {
+    top: calc(max(20dvh, 26.5vw) + 8.5dvh);
+  }
+}

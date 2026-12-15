@@ -1,0 +1,393 @@
+#menu.draft > header {
+  right: 1.25%;
+  left: auto;
+  top: 0;
+  height: 6%;
+}
+#menu.draft #brand, #menu.draft #motes { display: none }
+#menu.draft #tools { gap: 1.27vw; font-size: clamp(11px, 1vw, 23px); color: #dec99a }
+#menu.draft #tools button { color: #c3baa1 }
+#menu.draft #splash { background: linear-gradient(#0c2128, #091b23 50%, #01090f) }
+#menu.draft #splash:empty:before {
+  content: '';
+  position: absolute;
+  inset: 13% 0 18%;
+  margin: auto;
+  width: min(50vw, 88dvh);
+  background: url(/art/arena.webp) center / cover;
+  transform: perspective(100dvh) rotateX(21deg);
+  mask-image: radial-gradient(ellipse, black 40%, transparent 72%);
+  filter: brightness(.55) saturate(.77);
+}
+#menu.draft #veil {
+  background:
+    radial-gradient(ellipse 33% 15% at 50% -3%, #008b93a8, transparent 78%),
+    radial-gradient(ellipse 24% 11% at 50% 86%, #006e8085, transparent 80%),
+    radial-gradient(ellipse, #020b1229, #0208139c 65%, #00070aea),
+    linear-gradient(#02101761, #0207144d 60%, #00070dc9 89%, #00080ff7);
+}
+.ds-stage {
+  --rule: #8a7040;
+  --edge: #b99956;
+  --width: min(45.25vw, 80.45dvh);
+  --cell: calc(var(--width) * .1167);
+  position: absolute;
+  inset: 0;
+  color: #ddcfad;
+  font: 400 clamp(12px, min(.98vw, 1.74dvh), 26px)/1.34 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  text-shadow: 0 2px 3px #010911;
+}
+.ds-top, .ds-center, .ds-bottom, .ds-ring, .ds-lock, .ds-profile {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+}
+.ds-ring {
+  top: 15.6%;
+  width: calc(var(--width) * 1.25);
+  height: 72.8%;
+  pointer-events: none;
+  opacity: .78;
+}
+.ds-top {
+  top: 1.95%;
+  width: var(--width);
+  color: #f5ebd6;
+  text-align: center;
+}
+.ds-top h1 {
+  font: 700 clamp(19px, min(2.3vw, 4.1dvh), 70px)/1.18 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  margin: 0;
+  text-shadow: 0 0 1.3em #00b2ba88;
+}
+.ds-timer, .ds-filter, .ds-filter nav, .ds-filter label, .ds-profile button,
+.ds-bottom, .ds-bottom label, .ds-loadout, .ds-member {
+  display: flex;
+  align-items: center;
+}
+.ds-timer { gap: 1.12em }
+.ds-timer strong { font: 700 min(3vw, 5.36dvh)/.96 Georgia, serif; width: 1.38em; font-variant-numeric: lining-nums tabular-nums }
+.urgent .ds-timer strong { color: #ffab82 }
+.urgent .ds-timer i:after { background: #ffab82; box-shadow: 0 0 1em #ff9200 }
+.ds-timer i {
+  position: relative;
+  flex: 1;
+  height: max(4px, .95dvh);
+  margin-top: 1.2dvh;
+  border-bottom: 1px solid var(--rule);
+}
+.ds-timer i:last-child { transform: scaleX(-1) }
+.ds-timer i:before {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  right: 100%;
+  width: 13%;
+  height: 3.8dvh;
+  border-bottom: 2px solid #785820;
+  border-left: 3px solid #785820;
+  border-bottom-left-radius: 5dvh;
+  box-shadow: -2.2em -.1em 0 -1px #0a171c, -2.3em -.33em 0 -1px #674a1d;
+}
+.ds-timer i:after {
+  content: '';
+  position: absolute;
+  inset: 0 0 2px;
+  transform-origin: right;
+  transform: scaleX(var(--remaining));
+  background: linear-gradient(90deg, #93feff, #0080a9);
+  box-shadow: 0 0 1em #33d2efd9;
+  transition: transform 1s linear;
+}
+.ds-timer i:last-child:after { display: none }
+.ds-sides { position: absolute; inset: 13.2% 0 31.3%; display: flex; justify-content: space-between; align-items: center }
+.ds-side {
+  width: 22.8%;
+  background: linear-gradient(90deg, #020b11ca, #020c1288, transparent);
+  border-block: 1px solid #8a703a96;
+}
+.ds-side:last-child { background: linear-gradient(-90deg, #020b11ca, #020c1288, transparent) }
+.ds-member {
+  height: 11.05dvh;
+  gap: 3.8%;
+  padding: 0 5.8%;
+  position: relative;
+}
+.ds-member + .ds-member { border-top: 1px solid #ad915a63 }
+.ds-member.mine {
+  box-shadow: inset .6vw 0 #ffc90e;
+  background: radial-gradient(ellipse at 35% 50%, #98713466, #80582824 53%, transparent 78%);
+  color: #ffcd32;
+}
+.ds-side:last-child .ds-member { flex-direction: row-reverse; text-align: right }
+.ds-face {
+  display: grid;
+  place-items: center;
+  width: min(4.75vw, 8.4dvh);
+  flex-shrink: 0;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--team) 65%, #08101b);
+  background: #101b21e6;
+  color: transparent;
+  position: relative;
+  text-shadow: none;
+  font: 400 3.2dvh Georgia;
+}
+.ds-face img { width: 100%; border-radius: inherit }
+.ds-face b { font: 700 .54em system-ui; border-radius: 50%; background: #143644; position: absolute; right: 0; bottom: 0; width: 1.36em; text-align: center; color: var(--cyan, #96f3ee) }
+.mine .ds-face { box-shadow: -.06em -.07em .44em #ffdc82cc; border-color: #ebc66d }
+.ds-spells { display: grid; flex-shrink: 0 }
+.ds-spells img { width: min(2.15vw, 3.8dvh); aspect-ratio: 1; border: 1px solid #89724a }
+.ds-player { min-width: 0; flex: 1; line-height: 1.54 }
+.ds-player strong, .ds-player span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.ds-player strong { font-size: 1.11em }
+.ds-player span { font-size: .92em; color: #b0bac0 }
+.mine .ds-player span { color: inherit }
+.ds-player small, .ds-status { color: var(--team); font-size: .82em; white-space: nowrap }
+.ds-player small { margin-left: .7em }
+.ds-center { top: 12.75%; width: var(--width); height: 68.2%; border-bottom: 1px solid var(--rule) }
+.ds-filter {
+  height: 4dvh;
+  padding-bottom: .58dvh;
+  border-bottom: 1px solid var(--rule);
+  gap: .6%;
+}
+.ds-filter nav { margin-right: auto; gap: .38em; height: 100% }
+.ds-filter button {
+  width: min(2.65vw, 4.7dvh);
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: #858a85;
+  position: relative;
+}
+.ds-filter button:first-child { width: min(1.9vw, 3.4dvh) }
+.ds-filter button svg { width: min(1.6vw, 2.8dvh); height: 100% }
+.ds-filter button:focus-visible, .ds-filter button[aria-pressed=true], .ds-filter button:hover { color: var(--gold) }
+.ds-filter button[aria-pressed=true]:after {
+  content: '';
+  height: 2px;
+  background: var(--gold);
+  position: absolute;
+  bottom: -.58dvh;
+  inset-inline: 0;
+}
+.ds-filter label, .ds-filter select {
+  width: 33.5%;
+  height: 100%;
+  padding-inline: .48em;
+  border: 1px solid #8a7348;
+  background: #02070ab8;
+  color: #c3b695;
+}
+.ds-filter select { width: 18%; background: #182024e8; cursor: pointer; font-size: .97em }
+.ds-filter label:focus-within { border-color: var(--gold) }
+.ds-filter label svg { width: 1.12em; color: #898e88 }
+.ds-filter input {
+  width: 100%;
+  min-width: 0;
+  margin-left: .3em;
+  border: none;
+  background: transparent;
+  color: white;
+  user-select: text;
+  outline: none;
+}
+.ds-filter input::placeholder { color: #969c96 }
+.ds-grid {
+  display: grid;
+  grid-template-columns: repeat(6, var(--cell));
+  justify-content: space-between;
+  row-gap: calc(var(--cell) * .155);
+  padding: 1.43dvh .15em 0;
+}
+.ds-grid p { grid-column: 1/-1; text-align: center; padding-top: 4dvh }
+.ds-grid button { color: #cdc2a9; text-shadow: 0 1px 4px #000; position: relative }
+.ds-grid button div {
+  position: relative;
+  width: var(--cell);
+  height: var(--cell);
+  padding: 2px;
+  background: #030e17;
+  border: 1px solid #605c51;
+  box-shadow: 0 0 0 1px #01070e;
+  transition: border-color .2s, box-shadow .2s;
+}
+.ds-grid button img { width: 100%; height: 100%; object-fit: cover }
+.ds-grid [data-random] div { display: grid; place-items: center; font: 700 calc(var(--cell) * .73)/1 Georgia; color: #8f8a7c }
+.ds-grid strong { display: block; padding-top: calc(var(--cell) * .06); line-height: 1.36; font-weight: 400; white-space: nowrap }
+.ds-grid button[aria-pressed=true] div, .ds-grid button:enabled:hover div {
+  border-color: #e7c477;
+  box-shadow: 0 0 .66em #ecc87767;
+}
+.ds-grid button[aria-pressed=true] div:before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border: 2px solid #f5cf7a;
+  border-radius: 50%;
+  z-index: 1;
+  box-shadow: 0 0 0 1px #161711, 0 0 0 1.3em #02090dbc;
+  clip-path: inset(-2px);
+}
+.ds-grid button[aria-pressed=true] img { filter: saturate(.2) }
+.ds-grid button[aria-pressed=true] strong { color: #ffe5a6 }
+.ds-grid .taken { color: #8d9599 }
+.ds-grid .taken img { filter: grayscale(1) brightness(.46) }
+.ds-grid .taken div:after {
+  content: '✓'; position: absolute; right: 0; top: 0; color: #a7e6e9;
+  font-weight: 700; line-height: 1.45; width: 1.45em; background: #023d4e;
+}
+.ds-profile { top: 72.8%; height: 6dvh; display: grid; place-content: center; white-space: nowrap }
+.ds-profile button {
+  gap: .65em;
+  padding: .52em 2.1em;
+  background: linear-gradient(90deg, transparent, #020c13cf 15% 85%, transparent);
+  color: var(--gold);
+}
+.ds-profile b { font-size: 1.12em }
+.ds-profile span { color: #cbd7dc; font-size: .85em }
+.ds-profile img { width: 3.9dvh; border-radius: 50%; border: 1px solid var(--rule) }
+.ds-lock {
+  top: 81.6%;
+  width: min(13.45vw, 24dvh);
+  height: 5.83dvh;
+  background: linear-gradient(#00ccda, #0286ab);
+  color: #c3f8fa;
+  font: 700 clamp(14px, 1.17vw, 30px) 'Microsoft YaHei', sans-serif;
+  clip-path: polygon(9% 0,91% 0,100% 77%,82% 91%,63% 98%,50% 100%,37% 98%,18% 91%,0 77%);
+  isolation: isolate;
+}
+.ds-lock:before {
+  content: '';
+  position: absolute;
+  inset: max(2px, .38dvh) max(3px, .55dvh);
+  background: linear-gradient(172deg, #19252a, #13252e);
+  clip-path: inherit;
+  z-index: -1;
+}
+.ds-lock:disabled { background: #5c6462; color: #85857c }
+.ds-lock:disabled:before { background: #1b2124 }
+.ds-bottom, .ds-exit {
+  bottom: 2.45%;
+  height: 5.25%;
+  gap: 1.25em;
+  color: var(--gold);
+}
+.ds-bottom:before, .ds-bottom:after {
+  content: ''; height: 1px; width: 8vw; background: linear-gradient(90deg, transparent, var(--rule));
+}
+.ds-bottom:after { transform: scaleX(-1) }
+.ds-bottom label, .ds-loadout { gap: .8em; white-space: nowrap }
+.ds-bottom select, .ds-exit {
+  cursor: pointer;
+  border: 1px solid var(--edge);
+  color: var(--gold);
+  background: #1a232a;
+  font-weight: 700;
+  padding-inline: 1em;
+}
+.ds-bottom select { height: 4.8dvh; min-width: 7em }
+.ds-exit {
+  position: absolute;
+  right: 11.3%;
+  width: 9.6vw;
+  height: 4.5%;
+  bottom: 3.1%;
+  font-size: 1.14em;
+  box-shadow: inset 0 0 0 2px #040c0f;
+}
+.ds-loadout button { position: relative; border: 1px solid #997b43 }
+.ds-loadout img { width: 4.92dvh; aspect-ratio: 1 }
+.ds-loadout kbd { position: absolute; bottom: -3px; right: -4px; font: 700 .8em Georgia; padding: .07em .3em; color: #ffedb2; background: #0b1728; border: 1px solid #bc9866 }
+.dialog.ds-spell-dialog { width: min(94vw, 840px); padding-inline: clamp(12px, 2.2vw, 32px) }
+.ds-spell-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px }
+.ds-spell-list button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  padding: 12px;
+  background: #051727aa;
+  border: 1px solid #ae946750;
+}
+.ds-spell-list button:hover, .ds-spell-list button[aria-pressed=true] { border-color: var(--gold); background: #194055 }
+.ds-spell-list img { width: 52px; border: 1px solid var(--gold) }
+.ds-spell-list b { color: var(--gold); font: 700 17px var(--serif) }
+.ds-spell-list small { margin-left: 1em; color: var(--cyan, #82f5f0) }
+.ds-spell-list em { font: 400 12px 'Microsoft YaHei', sans-serif; color: var(--gold); margin-left: 1em }
+.ds-spell-list span span { display: block; font-size: 13px; color: #d2dde7; margin-top: .35em }
+@media (max-width: 1050px) {
+  .ds-status { display: none }
+  .ds-filter select { width: 23%; padding-inline: .3em }
+  .ds-filter label { width: 29% }
+  .ds-bottom select { padding: 0 .42em }
+  .ds-exit { right: 6% }
+}
+@media (max-width: 760px) {
+  .ds-spell-list { grid-template-columns: 1fr }
+  .ds-spell-list button { padding: 8px }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .ds-stage { --width: min(51vw, 98dvh); --cell: calc(var(--width) * .135); font-size: 11px }
+  .ds-center { top: 13.8% }
+  .ds-filter { height: 6.4dvh }
+  .ds-filter nav { gap: .15em }
+  .ds-filter button, .ds-filter button:first-child { width: 3.3vw }
+  .ds-filter button svg { width: 2.1vw }
+  .ds-ring { width: calc(var(--width) * 1.13); top: 17%; height: 66% }
+  .ds-grid button div { padding: 1px }
+  .ds-profile img { width: 5.5dvh }
+  .ds-profile button { padding: .2em .6em }
+  .ds-loadout img { width: 7dvh }
+  .ds-bottom, .ds-exit { height: 7%; bottom: 2%; gap: .72em }
+  .ds-bottom select { height: 7dvh }
+  .ds-lock { height: 7.6dvh; top: 81%; width: 16vw }
+  .ds-member { padding-inline: 5%; gap: 5% }
+  .ds-side { width: 22% }
+  .ds-player { font-size: .88em }
+  .ds-player small { font-size: .9em }
+  .ds-spells img { width: 4dvh }
+  .ds-spell-list button { padding: 4px 8px; gap: 8px }
+  .ds-spell-list img { width: 36px }
+  .ds-spell-list b { font-size: 14px }
+  .ds-spell-list span span { font-size: 11px; margin-top: 2px }
+}
+@media (max-aspect-ratio: 1/1) {
+  #menu.draft > header { height: 6%; right: 3% }
+  #menu.draft #tools { gap: 2.7vw }
+  .ds-stage { --width: 92vw; --cell: min(12.75vw, 9.2dvh); font-size: clamp(11px, min(3vw, 1.65dvh), 18px) }
+  .ds-top { width: 58vw; top: 1.9% }
+  .ds-top h1 { font-size: min(5vw, 3.1dvh); margin-bottom: .3em }
+  .ds-timer strong { font-size: 4.3dvh }
+  .ds-timer i:before { display: none }
+  .ds-center { top: 11%; height: 37% }
+  .ds-filter { height: 4.4dvh }
+  .ds-filter nav { gap: .15em }
+  .ds-filter button, .ds-filter button:first-child { width: 6vw }
+  .ds-filter button svg { width: 4vw }
+  .ds-filter select { width: 23%; padding-inline: 3px }
+  .ds-grid { row-gap: 1.45dvh }
+  .ds-ring { display: none }
+  #menu.draft #splash:empty:before { width: 100vw; height: 100vw; top: 9%; bottom: auto }
+  .ds-profile { top: 42%; height: 5dvh }
+  .ds-profile button { padding: 0 .7em }
+  .ds-profile img { width: min(7.5vw, 3.6dvh) }
+  .ds-sides { inset: 49% 2% 21.5%; align-items: start }
+  .ds-side { width: 47.5vw }
+  .ds-member { height: 5.8dvh; gap: 4%; padding-inline: 3% }
+  .ds-face { width: 4.45dvh }
+  .ds-spells img { width: 2dvh }
+  .ds-player { font-size: .95em; line-height: 1.25 }
+  .ds-lock { height: 6.25dvh; font-size: 2.1dvh; width: 38vw; top: 80.5% }
+  .ds-bottom { gap: 1em; bottom: 4%; height: 5dvh }
+  .ds-bottom:before, .ds-bottom:after { display: none }
+  .ds-loadout img { width: min(9vw, 5dvh) }
+  .ds-exit { right: auto; left: 3%; top: 1.4%; width: auto; height: 4dvh; padding-inline: .78em }
+}
