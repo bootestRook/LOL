@@ -65,6 +65,7 @@ const field = `
   uniform sampler2D paint;
   uniform vec2 blue;
   uniform vec2 red;
+  uniform float fountainRadius;
 
   vec3 shallows(vec2 pos, vec3 color, float river, vec4 detail) {
     float depth = river + .29 * (detail.r - .52);
@@ -106,12 +107,12 @@ const field = `
     float blueDistance = distance(p,blue);
     float redDistance = distance(p,red);
     float d = min(blueDistance,redDistance);
-    if (d < 6.1) {
+    if (d < fountainRadius + .6) {
       vec3 halo = blueDistance < redDistance ? vec3(.14,.69,1.) : vec3(1.,.36,.19);
       float wave = .5 + .5 * sin(clock * 1.96 - d * 1.2);
-      float ring = 1. - smoothstep(.0,.09,abs(d - 5.5));
-      float haze = 1. - smoothstep(.0,.61,abs(d - 5.5));
-      color += halo * ((.28 + .19 * wave) * ring + .15 * haze + .106 * wave * (1. - smoothstep(5.17,5.5,d)));
+      float ring = 1. - smoothstep(.0,.09,abs(d - fountainRadius));
+      float haze = 1. - smoothstep(.0,.61,abs(d - fountainRadius));
+      color += halo * ((.28 + .19 * wave) * ring + .15 * haze + .106 * wave * (1. - smoothstep(fountainRadius - .33,fountainRadius,d)));
     }
     gl_FragColor = vec4(color,1.);
   }`
@@ -139,6 +140,7 @@ export function river(group, clock, map, [ground, mask], paint) {
   const size = map.size
   const noiseMap = noiseTexture()
   const uniforms = { clock, ground: { value: ground }, mask: { value: mask }, size: { value: size },
+    fountainRadius: { value: map.fountainRadius },
     noiseMap: { value: noiseMap }, paint: { value: paint }, blue: { value: map.spawns[0] }, red: { value: map.spawns[1] } }
   function plane(width, y, fragmentShader) {
     const surface = new THREE.Mesh(new THREE.PlaneGeometry(width, width), new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms }))

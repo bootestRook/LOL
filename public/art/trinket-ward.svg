@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="starlight">
+      <stop stop-color="#ffffd9"/><stop offset=".3" stop-color="#9cffbe"/>
+      <stop offset=".56" stop-color="#0fe6ab"/><stop offset="1" stop-color="#10464d"/>
+    </radialGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#e9a74d"/><stop offset=".5" stop-color="#fff7c1"/><stop offset="1" stop-color="#d9a966"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="url(#starlight)"/>
+  <path stroke="#27615c" stroke-width="3" fill="#fffed5" d="M32 13L37 26L48 31L37 36L32 50L27 36L16 31L27 26Z"/>
+  <path fill="url(#rim)" d="M32 1L39 10L56 16L51 21L32 13L13 21L8 16L25 10ZM11 21L17 24L23 43L15 41ZM53 21L47 24L41 43L49 41ZM15 45L29 49L32 55L35 49L49 45L45 52L36 55L32 63L28 55L19 52Z"/>
+</svg>

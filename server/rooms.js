@@ -1,10 +1,11 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
 import { signalBots } from './bots.js'
+import { map } from '../shared/map.js'
 import { addPlayer, createRoom, finishDraft, returnToLobby, roomState, rosterAction, shortenLockedDraft, teamOf } from './roster.js'
 
 const STEP_MS = 50
-const validCoord = (n) => Number.isFinite(n) && n >= 0 && n <= 120
+const validCoord = (n) => Number.isFinite(n) && n >= 0 && n <= map.size
 
 function send(ws, message) {
   if (ws?.readyState !== WebSocket.OPEN) return

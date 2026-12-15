@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCamera, panInput, wheelZoom } from '../client/camera.js'
+import { map } from '../shared/map.js'
 
 const me = { x: 60, y: 60 }
 const speeds = { keySpeed: 50, mouseSpeed: 75 }
@@ -15,6 +16,73 @@ function view(options = {}, team = 0) {
   camera.update(0, 0, me)
   return camera
 }
+
+test('default desktop framing covers about a fifth of the map at mid-screen', () => {
+  const c = view()
+  for (const [w, h] of [[1280, 720], [1920, 1080]]) {
+    c.resize(w, h)
+    c.update(0, 0, me)
+    const metres = c.world(w, h / 2).x - c.world(0, h / 2).x
+    near(metres, 18.4 * 16 / 9)
+    assert.ok(Math.abs(metres / map.size - 74 / 350) < 0.01)
+  }
+})
+
+test('free camera shows the hero and the fountain exit toward the core on spawn and recall', () => {
+  const w = 1280, h = 720
+  for (const [team, spawn] of map.spawns.entries()) {
+    const c = createCamera(team, { zoom: 1 }, false)
+    c.resize(w, h)
+    c.update(0, 0, spawn)
+    const hero = c.project(spawn.x, spawn.y)
+    assert.ok(hero.x > 0 && hero.x < w && hero.y > 0 && hero.y < h * 0.8)
+    const dx = map.cores[team].x - spawn.x, dy = map.cores[team].y - spawn.y
+    const t = map.fountainRadius / Math.hypot(dx, dy)
+    const exit = c.project(spawn.x + dx * t, spawn.y + dy * t)
+    assert.ok(Math.abs(exit.x / w - 0.5) < 0.1 && Math.abs(exit.y / h - 0.5) < 0.1)
+    const { x, y } = c.focus
+    c.jump(me)
+    c.update(1, 1 / 60, me)
+    c.home(spawn)
+    c.update(2, 1 / 60, spawn)
+    near(c.focus.x, x)
+    near(c.focus.y, y)
+  }
+})
+
+test('lock and Space keep the hero centred even at the fountain', () => {
+  for (const [team, spawn] of map.spawns.entries()) {
+    for (const locked of [false, true]) {
+      const c = createCamera(team, { zoom: 1, locked }, false)
+      c.resize(1280, 720)
+      c.update(0, 0, spawn)
+      if (!locked) c.center(true, spawn)
+      c.update(1, 1 / 60, spawn)
+      near(c.focus.x, spawn.x)
+      near(c.focus.y, spawn.y)
+      c.home(spawn)
+      near(c.focus.x, spawn.x)
+      near(c.focus.y, spawn.y)
+    }
+  }
+})
+
+test('touch framing and narrow-screen compensation preserve the selected zoom', () => {
+  for (const [touch, w, h, span] of [
+    [true, 844, 390, 18.5],
+    [false, 840, 1080, 18.4 * 0.92 * 1080 / 840],
+    [true, 390, 844, 18.5 * 1.45],
+  ]) {
+    const settings = { zoom: 1 }
+    const c = createCamera(0, settings, touch)
+    c.resize(w, h)
+    for (const zoom of [1, 0.58, 1.24]) {
+      settings.zoom = zoom
+      c.update(0, 1 / 60, me)
+      near(c.world(w, h / 2).x - c.world(0, h / 2).x, span * zoom * w / h)
+    }
+  }
+})
 
 test('ground projection round-trips after resizing, zooming and moving', () => {
   const c = view({ zoom: wheelZoom(1, -100, 0) })
@@ -46,7 +114,7 @@ test('pan covers the same screen distance at different zooms, frame rates and di
   const diagonal = pan(['ArrowDown', 'ArrowRight'])
   for (const smoothCamera of [false, true]) {
     let expected
-    for (const fps of [30, 60, 144]) {
+    for (const fps of [30, 60, 90, 144, 240]) {
       for (const zoom of [0.58, 1, 1.24]) {
         for (const direction of [right, down, diagonal]) {
           const c = view({ zoom, smoothCamera })

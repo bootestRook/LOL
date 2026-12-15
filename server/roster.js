@@ -1,5 +1,5 @@
 import { heroes, defaultSpells, validSpells } from '../shared/data.js'
-import { botDifficulties, draftMs, heroLanes, lockedDraftMs } from '../shared/selection.js'
+import { botDifficulties, draftMs, dummyDifficulty, heroLanes, lockedDraftMs } from '../shared/selection.js'
 import { Simulation } from './simulation.js'
 
 const botNames = ['凌云', '初雪', '夜阑', '松涛', '鹿鸣', '流光', '寒星', '鹤羽', '长风', '飞花']
@@ -71,7 +71,9 @@ function editBots(room, player, msg) {
   const error = heroError(room, id, hero)
   if (error) return error
   if (!validIndex(lane, 5) || !validIndex(difficulty, botDifficulties.length)) return '分路或难度不可用'
-  room.seats[id] = { ...bot, hero, lane, difficulty }
+  if (difficulty === dummyDifficulty && teamOf(id) === teamOf(player.id)) return '只能在敌方设置假人'
+  const name = difficulty === dummyDifficulty ? '假人' + (id % 5 + 1) : botNames[id]
+  room.seats[id] = { ...bot, name, hero, lane, difficulty }
 }
 
 function lobbyAction(room, player, msg, now) {
@@ -82,6 +84,8 @@ function lobbyAction(room, player, msg, now) {
       return editBots(room, player, msg)
     case 'seat':
       if (!validIndex(msg.id, 10) || room.seats[msg.id]) return '该位置不可用'
+      if (room.seats.some(p => p?.difficulty === dummyDifficulty && teamOf(p.id) === teamOf(msg.id)))
+        return '请先移除该队假人或更改难度'
       room.seats[player.id] = null
       player.id = msg.id
       player.lane = msg.id % 5
@@ -192,7 +196,9 @@ export function finishDraft(room) {
   const seats = room.seats.map(publicSeat)
   for (const p of seats) {
     if (!p) continue
-    if (p.bot && p.hero === 6 && p.lane === 1) p.spells = [0, 6]
+    // Mark only explicitly configured practice bots, before any offline player takeover.
+    if (room.mode === 'solo' && p.bot && p.difficulty === dummyDifficulty) p.dummy = true
+    if (p.bot && (p.hero === 6 || p.hero === 7) && p.lane === 1) p.spells = [0, 6]
     if (!p.connected) p.bot = true
   }
   room.sim = new Simulation(seats)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { blocked } from '../shared/map.js'
+import { blocked, clearLine, map } from '../shared/map.js'
 import { cast } from '../server/abilities.js'
 import { Simulation } from '../server/simulation.js'
 
@@ -132,8 +132,9 @@ test('death before contact cancels the kick, death on impact or mid-flight prese
 
 test('losing brush vision during the windup refunds R and never discloses a hidden target', () => {
   const { sim, hero, foe, castR, advance } = match()
-  Object.assign(hero, { x: 58, y: 54 })
-  Object.assign(foe, { x: 55, y: 54 })
+  const { x, y } = map.brush[12]
+  Object.assign(hero, { x: x + 3, y: y + 1 })
+  Object.assign(foe, { x, y: y + 1 })
   assert.equal(sim.visible(hero.team, foe), false)
   sim.reveal(hero.team, foe, 0.5, 0.1)
   castR()
@@ -147,7 +148,10 @@ test('losing brush vision during the windup refunds R and never discloses a hidd
 
 test('knockups ignore Cleanse and interrupt attacks, abilities and recall', () => {
   const { sim, foe, rear, hero, castR, advance } = match()
-  Object.assign(rear, { x: 66, y: 60, recall: 4 })
+  const mid = map.size / 2
+  Object.assign(hero, { x: mid, y: mid })
+  Object.assign(foe, { x: mid + 2, y: mid })
+  Object.assign(rear, { x: mid + 6, y: mid, recall: 4 })
   rear.buffs.cleanse = 3
   castR()
   advance(3)
@@ -175,10 +179,12 @@ test('collision checks continue during the airborne tail after landing', () => {
 })
 
 test('a narrow ridge can be crossed but a thick cliff and the world boundary shorten the flight', () => {
-  for (const [x, y, maxX] of [[35, 72, 41.4], [31, 55, 32.4], [117.4, 14, 117.4]]) {
+  const edge = map.size - 2.6
+  for (const [x, y, maxX] of [[44.5, 91.5, 50.9], [39, 68.75, 40.625], [edge, 17.5, edge]]) {
     const { hero, foe, castR, advance } = match()
     Object.assign(hero, { x: x - 2, y })
     Object.assign(foe, { x, y })
+    assert.ok(!clearLine(foe, { x: x + 6.4, y }, foe.r))
     castR()
     advance(22)
     assert.ok(!blocked(foe.x, foe.y, foe.r))
@@ -190,7 +196,7 @@ test('a narrow ridge can be crossed but a thick cliff and the world boundary sho
 test('collision hits lane minions and monsters, but epic monsters retain control', () => {
   const { sim, castR, advance } = match()
   const minion = sim.add({
-    kind: 'minion', type: 'melee', team: 1, r: 0.4, hp: 500, x: 65, y: 60,
+    kind: 'minion', type: 'melee', lane: 1, team: 1, r: 0.4, hp: 500, x: 65, y: 60,
     range: 1, speed: 0, attackCd: 10, _path: [], _step: 0,
   })
   for (const kind of ['small', 'dragon']) sim.spawnMonster({ kind, x: 66, y: 60 })

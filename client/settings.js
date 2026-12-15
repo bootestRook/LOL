@@ -10,11 +10,11 @@ const defaults = {
     locked: touch,
     pointerSpeed: 1,
     mouseSpeed: 50,
-    keySpeed: 50,
+    keySpeed: 0,
     zoom: 1,
     wheelZoom: true,
-    smoothCamera: true,
-    dragCamera: true,
+    smoothCamera: touch,
+    dragCamera: false,
     recenter: true,
     teamOffset: false,
   },
@@ -54,7 +54,7 @@ export function openSettings(dialog, close, settings, hero, inGame, change, spel
     const skill = skillOrder[index]
     let name, art
     if (key === '4') {
-      name = '观星灯'
+      name = '饰品'
       art = icon('star')
     } else if (skill < 4 && !heroes[hero]) {
       name = '技能 ' + key

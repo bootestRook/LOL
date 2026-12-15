@@ -4,7 +4,12 @@ import { Simulation } from '../server/simulation.js'
 import { think, signalBots } from '../server/bots.js'
 import { addPlayer, createRoom, finishDraft, rosterAction } from '../server/roster.js'
 import { map } from '../shared/map.js'
-import { defaultSpells, kegLink, upgradeCost } from '../shared/data.js'
+import { defaultSpells, kegLink, upgradeCost, starLimit } from '../shared/data.js'
+
+const center = map.size / 2
+const mid = (x = 0, y = 0) => ({ x: center + x, y: center + y })
+const riverBrush = map.brush.find(p => p.x < center && Math.hypot(p.x - center, p.y - center) < map.riverWidth)
+const hidden = { x: riverBrush.x, y: riverBrush.y }
 
 const match = () =>
   new Simulation(Array.from({ length: 10 }, (_, id) => ({
@@ -13,15 +18,15 @@ const match = () =>
 
 test('mid lane reacts to pings, respects vision, and stops to recall if safe', () => {
   const sim = match()
-  const mage = Object.assign(sim.heroes[2], { x: 60, y: 60 })
-  const enemy = Object.assign(sim.heroes[6], { x: 53, y: 55 }) // concealed in brush
+  const mage = Object.assign(sim.heroes[2], mid())
+  const enemy = Object.assign(sim.heroes[6], hidden) // concealed in brush
   assert.equal(sim.visible(0, enemy), false)
   const advance = think(sim, mage)
   assert.equal(advance.attack, false)
   assert.ok(advance.x > 0 && advance.y < 0)
-  signalBots(sim, 0, 'group', 54, 60)
+  signalBots(sim, 0, 'group', mage.x - 6, mage.y)
   assert.ok(think(sim, mage).x < 0)
-  enemy.x = 60
+  Object.assign(enemy, mid(0, -5))
   const fight = think(sim, mage)
   assert.equal(fight.attack, true)
   assert.equal(fight.target, enemy.id)
@@ -36,8 +41,8 @@ test('mid lane reacts to pings, respects vision, and stops to recall if safe', (
 
 test('healer aims at the wounded ally and a siege needs a wave', () => {
   const sim = match()
-  const healer = Object.assign(sim.heroes[4], { x: 60, y: 60, level: 2, ranks: [1, 1, 0, 0] })
-  const archer = Object.assign(sim.heroes[1], { x: 63, y: 59, hp: 100 })
+  const healer = Object.assign(sim.heroes[4], mid(), { level: 2, ranks: [1, 1, 0, 0] })
+  const archer = Object.assign(sim.heroes[1], mid(3, -1), { hp: 100 })
   assert.deepEqual(think(sim, healer).cast, { skill: 1, x: 3, y: -1 })
   const tower = sim.structures.find((t) => t.team === 1 && t.lane === 1 && t.tier === 1)
   Object.assign(archer, { x: tower.x - 5, y: tower.y + 5, hp: archer.maxHp })
@@ -51,10 +56,101 @@ test('healer aims at the wounded ally and a siege needs a wave', () => {
   assert.equal(siege.attack, true)
 })
 
+test('bots clear the exposed inhibitor, both guards and the unarmed core in order', () => {
+  for (const team of [0, 1]) {
+    const sim = match()
+    const mage = sim.heroes[team * 5 + 2]
+    const core = sim.cores[1 - team]
+    const guards = sim.structures.filter(t => t.team !== team && t.tier === 4)
+    const lane = sim.structures.filter(t => t.team !== team && t.lane === 1)
+    const inhibitor = lane.find(t => t.kind === 'inhibitor')
+    for (const tower of lane) if (tower.kind === 'tower') tower.hp = 0
+    sim.spawnWave()
+    const lead = sim.units.find(u => u.team === team && u.kind === 'minion' && u.lane === 1)
+    const approach = (building, d) => ({ x: building.x + d, y: building.y - d })
+    Object.assign(lead, approach(inhibitor, team ? 3 : -3))
+    Object.assign(mage, approach(inhibitor, team ? 4 : -4))
+    sim.updateTower(inhibitor)
+    const siege = think(sim, mage)
+    assert.equal(siege.target, inhibitor.id)
+    assert.equal(siege.priority, 'tower')
+    assert.equal(siege.cast, undefined)
+    inhibitor.hp = 0
+    Object.assign(lead, approach(core, team ? 4 : -4))
+    Object.assign(mage, approach(core, team ? 5 : -5))
+    for (let i = 0; i < 3; i++) {
+      for (const t of [...guards, core]) if (t.hp) sim.updateTower(t)
+      const order = think(sim, mage)
+      assert.equal(order.attack, true)
+      assert.equal(order.priority, 'tower')
+      const target = sim.byId.get(order.target)
+      if (i < 2) assert.ok(guards.includes(target) && target.hp > 0)
+      else assert.equal(target, core)
+      target.hp = 0
+    }
+  }
+})
+
+test('a nearby laner turns back to defend an exposed inhibitor', () => {
+  const sim = match()
+  const lane = sim.structures.filter(t => t.team === 0 && t.lane === 1)
+  for (const tower of lane) if (tower.kind === 'tower') tower.hp = 0
+  const fallen = lane.find(t => t.tier === 2)
+  const mage = Object.assign(sim.heroes[2], { x: fallen.x, y: fallen.y, gold: 0 })
+  const inhibitor = lane.find(t => t.kind === 'inhibitor')
+  Object.assign(sim.heroes[7], { x: inhibitor.x + 2, y: inhibitor.y - 2 })
+  const defend = think(sim, mage)
+  assert.ok(defend.x < 0 && defend.y > 0)
+})
+
+test('a bot ahead of its escort waits outside the locked core until the wave arrives', () => {
+  const sim = match()
+  const core = sim.cores[1]
+  for (const t of sim.structures) if (t.team === 1 && (t.lane === 1 || t.tier === 4)) t.hp = 0
+  const mage = Object.assign(sim.heroes[2], { x: core.x - 6, y: core.y + 6, gold: 0 })
+  while (sim.time < 2) sim.tick()
+  assert.ok(core.locked)
+  assert.ok(Math.hypot(mage.x - core.x, mage.y - core.y) > core.r + mage.r)
+  const wait = think(sim, mage)
+  assert.deepEqual([wait.x, wait.y, wait.attack], [0, 0, false])
+  sim.spawnWave()
+  const lead = sim.units.find(u => u.kind === 'minion' && u.team === 0 && u.lane === 1)
+  Object.assign(lead, { x: mage.x, y: mage.y })
+  sim.updateTower(core)
+  assert.equal(think(sim, mage).target, core.id)
+})
+
+test('a distant bot recalls to defend a threatened guard before the enemy reaches the core', () => {
+  const sim = match()
+  const mage = Object.assign(sim.heroes[2], mid(), { gold: 0 })
+  const guard = sim.structures.find(t => t.team === 0 && t.tier === 4)
+  Object.assign(sim.heroes[7], { x: guard.x + 9, y: guard.y })
+  assert.equal(think(sim, mage).recall, true)
+})
+
+test('defenders round their core to intercept a siege from the opposite side', () => {
+  for (const team of [0, 1]) {
+    const seats = Array(10).fill(null)
+    seats[team * 5 + 2] = { hero: 2, lane: 2, bot: true }
+    seats[(1 - team) * 5] = { hero: 0, bot: false }
+    const sim = new Simulation(seats)
+    for (const t of sim.structures) if (t.team === team && t.kind !== 'core') t.hp = 0
+    const core = sim.cores[team]
+    const d = team ? -1 : 1
+    const mage = Object.assign(sim.byId.get(team * 5 + 2), { x: core.x - 3 * d, y: core.y + 3 * d, gold: 0 })
+    const foe = Object.assign(sim.byId.get((1 - team) * 5), { x: core.x + 7.5 * d, y: core.y - 7.5 * d })
+    const step = think(sim, mage)
+    const lateral = (core.x - mage.x) * step.y - (core.y - mage.y) * step.x
+    assert.ok(Math.abs(lateral) > mage.r)
+    while (sim.time < 4 && foe.hp === foe.maxHp) sim.tick()
+    assert.ok(foe.hp < foe.maxHp)
+  }
+})
+
 test('mana, learned ranks, summoner spells and cooldowns govern fight decisions', () => {
   const sim = match()
-  const mage = Object.assign(sim.heroes[2], { x: 60, y: 60, mana: 0 })
-  const enemy = Object.assign(sim.heroes[6], { x: 63, y: 58 })
+  const mage = Object.assign(sim.heroes[2], mid(), { mana: 0 })
+  const enemy = Object.assign(sim.heroes[6], mid(3, -2))
   assert.equal(think(sim, mage).cast, undefined)
   mage.hp = mage.maxHp * 0.2
   assert.equal(think(sim, mage).cast.skill, 5)
@@ -65,7 +161,7 @@ test('mana, learned ranks, summoner spells and cooldowns govern fight decisions'
   mage.cd[4] = 100
   Object.assign(mage, { hp: mage.maxHp, mana: mage.maxMana, ranks: [2, 1, 0, 1], level: 4 })
   assert.equal(think(sim, mage).cast.skill, 3)
-  enemy.x = 65
+  enemy.x = mage.x + 5
   assert.equal(think(sim, mage).cast.skill, 1)
   mage.cd[1] = 4
   assert.equal(think(sim, mage).cast.skill, 0)
@@ -76,8 +172,8 @@ test('mana, learned ranks, summoner spells and cooldowns govern fight decisions'
 
 test('delayed ground spells lead observed movement without extrapolating a blink', () => {
   const sim = match()
-  const mage = Object.assign(sim.heroes[2], { x: 60, y: 60 })
-  const enemy = Object.assign(sim.heroes[6], { x: 60, y: 55 })
+  const mage = Object.assign(sim.heroes[2], mid())
+  const enemy = Object.assign(sim.heroes[6], mid(0, -5))
   assert.equal(think(sim, mage).cast.x, 0)
   sim.time += 0.2
   enemy.x += 0.5
@@ -90,8 +186,8 @@ test('delayed ground spells lead observed movement without extrapolating a blink
 test('easy aims directly and stands its ground, normal kites melee and hell exploits a range advantage', () => {
   for (const difficulty of [0, 1, 2]) {
     const sim = match()
-    const archer = Object.assign(sim.heroes[1], { x: 60, y: 60, difficulty })
-    const foe = Object.assign(sim.heroes[5], { x: 64, y: 60 })
+    const archer = Object.assign(sim.heroes[1], mid(), { difficulty })
+    const foe = Object.assign(sim.heroes[5], mid(4))
     const first = think(sim, archer)
     assert.equal(first.target, foe.id)
     assert.equal(first.x < 0, difficulty !== 0)
@@ -101,43 +197,43 @@ test('easy aims directly and stands its ground, normal kites melee and hell expl
     assert.equal(shot.skill, 0)
     assert.equal(shot.y > 0.41, difficulty !== 0)
     Object.assign(foe, map.spawns[1])
-    Object.assign(sim.heroes[7], { x: 66, y: 60 })
+    Object.assign(sim.heroes[7], mid(6))
     assert.equal(think(sim, archer).x < 0, difficulty === 2)
   }
 })
 
 test('hell uses melee attack recovery to stay in reach, but still respects retreat calls', () => {
   const sim = match()
-  const fighter = Object.assign(sim.heroes[0], { x: 60, y: 60, attackCd: 0.55 })
-  Object.assign(sim.heroes[6], { x: 62.6, y: 60 })
+  const fighter = Object.assign(sim.heroes[0], mid(), { attackCd: 0.55 })
+  Object.assign(sim.heroes[6], mid(2.6))
   assert.equal(think(sim, fighter).x, 0)
   fighter.difficulty = 2
   assert.ok(think(sim, fighter).x > 0)
-  signalBots(sim, 0, 'retreat', 60, 60)
+  signalBots(sim, 0, 'retreat', fighter.x, fighter.y)
   assert.ok(think(sim, fighter).x < 0)
 })
 
 test('hell follows allied focus in vision, finishes wounded enemies and accounts for shields', () => {
   const sim = match()
-  const archer = Object.assign(sim.heroes[1], { x: 60, y: 60, difficulty: 2 })
-  const near = Object.assign(sim.heroes[5], { x: 62, y: 60 })
-  const focus = Object.assign(sim.heroes[6], { x: 65, y: 60 })
-  const weak = Object.assign(sim.heroes[7], { x: 67, y: 60, hp: 5 })
-  Object.assign(sim.heroes[2], { x: 60, y: 62, target: focus.id })
+  const archer = Object.assign(sim.heroes[1], mid(), { difficulty: 2 })
+  const near = Object.assign(sim.heroes[5], mid(2))
+  const focus = Object.assign(sim.heroes[6], mid(5))
+  const weak = Object.assign(sim.heroes[7], mid(7), { hp: 5 })
+  Object.assign(sim.heroes[2], mid(0, 2), { target: focus.id })
   assert.equal(think(sim, archer).target, weak.id)
   weak.shield = 150
   assert.equal(think(sim, archer).target, focus.id)
-  Object.assign(focus, { x: 53, y: 55 })
+  Object.assign(focus, hidden)
   assert.equal(sim.visible(archer.team, focus), false)
   assert.equal(think(sim, archer).target, near.id)
 })
 
 test('hell prefers a last hit in range over a fresh minion, without interrupting an attack in progress', () => {
   const sim = match()
-  const archer = Object.assign(sim.heroes[1], { x: 60, y: 60, mana: 0 })
-  const minion = { kind: 'minion', type: 'ranged', team: 1, hp: 300, r: 0.4, y: 60 }
-  const near = sim.add({ ...minion, x: 62 })
-  const far = sim.add({ ...minion, x: 66 })
+  const archer = Object.assign(sim.heroes[1], mid(), { mana: 0 })
+  const minion = { kind: 'minion', type: 'ranged', team: 1, hp: 300, r: 0.4, y: archer.y }
+  const near = sim.add({ ...minion, x: archer.x + 2 })
+  const far = sim.add({ ...minion, x: archer.x + 6 })
   far.hp = 10
   assert.equal(think(sim, archer).target, near.id)
   archer.difficulty = 2
@@ -151,7 +247,7 @@ test('hell prefers a last hit in range over a fresh minion, without interrupting
 
 test('bots shop or refill mana in a safe lull and hold position while the fountain restores them', () => {
   const sim = match()
-  const archer = Object.assign(sim.heroes[1], { x: 60, y: 60, gold: 1350 })
+  const archer = Object.assign(sim.heroes[1], mid(), { gold: 1350 })
   assert.equal(think(sim, archer).recall, true)
   archer.gold = 0
   assert.equal(think(sim, archer).recall, undefined)
@@ -187,7 +283,7 @@ test('when both pits are available each lane pair rotates to its own side of the
   for (const hero of sim.heroes) {
     if (hero.type === 0) continue
     const start = { x: hero.x, y: hero.y }
-    Object.assign(hero, { x: 60, y: 60 })
+    Object.assign(hero, mid())
     const order = think(sim, hero)
     const kind = [2, 3].includes(hero.type) ? 'titan' : 'dragon'
     const pit = map.camps.find((p) => p.kind === kind)
@@ -201,12 +297,13 @@ test('opening routes reach the jungle and all three lanes, then both teams engag
   const casters = new Set()
   const junglers = new Set()
   for (let frame = 1; frame <= 1100; frame++) {
+    const wave = sim.wave
     sim.tick(0.05)
     for (const e of sim.events) {
       if (e.kind === 'cast') casters.add(e.src)
       if (e.kind === 'death' && e.targetKind === 'monster') junglers.add(e.src)
     }
-    if (frame === 360) {
+    if (wave === 0 && sim.wave === 1) {
       for (const h of sim.heroes) {
         const home = map.spawns[h.team]
         const dx = Math.abs(h.x - home.x),
@@ -217,6 +314,7 @@ test('opening routes reach the jungle and all three lanes, then both teams engag
       }
     }
   }
+  assert.ok(sim.wave > 0)
   assert.ok(junglers.has(0) && junglers.has(5))
   assert.equal(casters.size, 10)
   assert.ok(sim.heroes.every((h) => h.items.length > 0))
@@ -229,13 +327,13 @@ function artisanMatch() {
   seats[5] = { hero: 2, bot: false }
   const sim = new Simulation(seats)
   const [hero, ally, foe] = sim.heroes
-  Object.assign(hero, { x: 60, y: 60, level: 6, ranks: [3, 1, 0, 1], charges: 3 })
+  Object.assign(hero, mid(), { level: 6, ranks: [3, 1, 0, 1], charges: 3 })
   return { sim, hero, ally, foe }
 }
 
 test('artisan primes a lantern, links it to a distant enemy and fires Q at the anchor', () => {
   const { sim, hero, foe } = artisanMatch()
-  Object.assign(foe, { x: 68, y: 60 })
+  Object.assign(foe, mid(8))
   const first = think(sim, hero)
   assert.equal(first.cast.skill, 1)
   sim.input(hero.id, first)
@@ -265,7 +363,7 @@ test('artisan primes a lantern, links it to a distant enemy and fires Q at the a
 
 test('artisan uses ranked mana costs for last hits, cleanses and shops with silver', () => {
   const { sim, hero } = artisanMatch()
-  const minion = sim.add({ team: 1, kind: 'minion', type: 'ranged', hp: 40, x: 64, y: 60, r: 0.4 })
+  const minion = sim.add({ team: 1, kind: 'minion', type: 'ranged', hp: 40, ...mid(4), r: 0.4 })
   hero.mana = 40
   assert.deepEqual(think(sim, hero).cast, { skill: 0, x: 4, y: 0 })
   hero.stun = 1
@@ -285,15 +383,18 @@ test('artisan uses ranked mana costs for last hits, cleanses and shops with silv
 test('global support requires team vision and other bots only dismantle visible, ripe enemy lanterns', () => {
   const { sim, hero, ally, foe } = artisanMatch()
   hero.ranks[2] = 1
-  Object.assign(foe, { x: 10, y: 21, hp: 100 })
+  const top = map.lanes[0]
+  Object.assign(foe, top[Math.floor(top.length / 2)], { hp: 100 })
   assert.equal(think(sim, hero).cast, undefined)
-  Object.assign(ally, { x: 11, y: 21 })
-  assert.deepEqual(think(sim, hero).cast, { skill: 2, x: -50, y: -39 })
+  Object.assign(ally, { x: foe.x + 1, y: foe.y })
+  assert.deepEqual(think(sim, hero).cast, { skill: 2, x: foe.x - hero.x, y: foe.y - hero.y })
   Object.assign(foe, map.spawns[1])
-  Object.assign(ally, { x: 60, y: 60 })
-  const lamp = sim.add({ team: 1, owner: foe.id, kind: 'keg', r: 0.5, x: 55, y: 55, hp: 1 })
+  Object.assign(ally, { x: hidden.x + 4, y: hidden.y + 4 })
+  const lamp = sim.add({ team: 1, owner: foe.id, kind: 'keg', r: 0.5, ...hidden, hp: 1 })
+  assert.ok(Math.hypot(lamp.x - ally.x, lamp.y - ally.y) <= ally.range + lamp.r)
+  assert.equal(sim.visible(ally.team, lamp), false)
   assert.equal(think(sim, ally).target, null)
-  Object.assign(lamp, { x: 62, y: 60, hp: 2 })
+  Object.assign(lamp, { x: ally.x + 2, y: ally.y, hp: 2 })
   assert.equal(think(sim, ally).target, null)
   lamp.hp = 1
   assert.equal(think(sim, ally).target, lamp.id)
@@ -306,7 +407,7 @@ function tideMatch() {
   seats[5] = { hero: 2, bot: false }
   const sim = new Simulation(seats)
   const [hero, ally, foe] = sim.heroes
-  Object.assign(hero, { x: 60, y: 60, level: 6, points: 0, ranks: [3, 1, 1, 1] })
+  Object.assign(hero, mid(), { level: 6, points: 0, ranks: [3, 1, 1, 1] })
   return { sim, hero, ally, foe }
 }
 
@@ -325,7 +426,7 @@ test('tide jungler uses smite and empowered attacks without changing human or re
   assert.deepEqual(hero.spells, [0, 6])
   assert.deepEqual(human.spells, defaultSpells)
   const casts = [], returns = []
-  for (let i = 0; i < 600 && hero.cs < 2; i++) {
+  for (let i = 0; i < 800 && hero.cs < 2; i++) {
     const before = hero.mana
     sim.tick()
     for (const e of sim.events) {
@@ -349,25 +450,26 @@ test('tide fighter conserves energy in melee and only follows the intended targe
   hero.mana = 5
   assert.equal(think(sim, hero).recall, undefined)
   Object.assign(hero, { mana: 200, flurry: 2 })
-  Object.assign(foe, { x: 62, y: 60 })
+  Object.assign(foe, mid(2))
   assert.equal(think(sim, hero).cast, undefined)
   assert.equal(think(sim, hero).target, foe.id)
-  foe.x = 67
+  foe.x = hero.x + 7
   assert.equal(think(sim, hero).cast.skill, 0)
   hero.recast[0] = 2
   hero.qTarget = 99
   assert.equal(think(sim, hero).cast, undefined)
   hero.qTarget = foe.id
   assert.equal(think(sim, hero).cast.skill, 0)
-  Object.assign(hero, { x: 60, y: 55 })
-  Object.assign(foe, { x: 66, y: 52 })
+  const tower = sim.structures.find(t => t.team === 1 && t.lane === 1 && t.tier === 1)
+  Object.assign(hero, { x: tower.x - 12, y: tower.y })
+  Object.assign(foe, { x: tower.x - 6, y: tower.y })
   assert.equal(think(sim, hero).cast, undefined)
 })
 
 test('tide fighter jumps to a retreating ally before spending a ward or flash', () => {
   const { sim, hero, ally, foe } = tideMatch()
-  Object.assign(foe, { x: 64, y: 60 })
-  Object.assign(ally, { x: 57, y: 63 })
+  Object.assign(foe, mid(4))
+  Object.assign(ally, mid(-3, 3))
   signalBots(sim, hero.team, 'retreat', hero.x, hero.y)
   const order = think(sim, hero)
   assert.equal(order.ward, undefined)
@@ -380,16 +482,127 @@ test('tide fighter jumps to a retreating ally before spending a ward or flash', 
 
 test('hell tide fighter hops behind an opponent and kicks them back to a teammate', () => {
   const { sim, hero, ally, foe } = tideMatch()
-  Object.assign(foe, { x: 62, y: 60 })
-  Object.assign(ally, { x: 56, y: 60 })
+  Object.assign(foe, mid(2))
+  Object.assign(ally, mid(-4))
   hero.difficulty = 2
+  const start = foe.x
   sim.setBot(hero.id, true)
   const casts = []
   for (let i = 0; i < 35; i++) {
     sim.tick()
     for (const e of sim.events) if (e.src === hero.id && e.kind === 'cast') casts.push(e.skill)
   }
-  assert.ok(hero.ward.x > 62)
+  assert.ok(hero.ward.x > start)
   assert.deepEqual(casts.slice(0, 2), [3, 2])
   assert.ok(Math.hypot(foe.x - ally.x, foe.y - ally.y) < 2)
+})
+
+function starDuel(difficulty = 1) {
+  const seats = Array(10).fill(null)
+  seats[0] = { hero: 7, lane: 1, bot: true, difficulty, spells: [0, 6] }
+  seats[1] = { hero: 1, bot: false }
+  seats[5] = { hero: 3, bot: false }
+  const sim = new Simulation(seats)
+  const [hero, ally, foe] = sim.heroes
+  Object.assign(hero, mid(), { level: 6, ranks: [3, 1, 1, 1] })
+  Object.assign(foe, mid(4), { level: 6, hp: 2000, maxHp: 2000 })
+  return { sim, hero, ally, foe }
+}
+
+test('night assassin uses both ring hits to finish six stars and starts charging again on R', () => {
+  for (const difficulty of [0, 1, 2]) {
+    const { sim, hero, foe } = starDuel(difficulty)
+    const actions = []
+    for (let frame = 0; frame < 80 && !hero.cd[2]; frame++) {
+      sim.tick()
+      for (const e of sim.events) {
+        if (e.src !== hero.id) continue
+        if (e.kind === 'cast' && e.skill === 3) assert.equal(hero.stars, starLimit)
+        if (e.kind === 'cast') actions.push(e.skill)
+        if (e.kind === 'attack') actions.push(e.empowered ? 'E-hit' : 'hit')
+      }
+    }
+    assert.deepEqual(actions, [0, 'hit', 0, 1, 'E-hit', 3, 2])
+    assert.ok(hero.untargetable && foe.hp < foe.maxHp)
+    assert.equal(hero.stars, 1)
+    assert.equal(think(sim, foe).target, null)
+  }
+})
+
+test('night assassin finishes charging with basic attacks when W is unavailable', () => {
+  const { sim, hero } = starDuel()
+  hero.cd[3] = 10
+  let attacks = 0
+  for (let frame = 0; frame < 80 && !hero.cd[2]; frame++) {
+    sim.tick()
+    attacks += sim.events.filter(e => e.src === hero.id && e.kind === 'attack').length
+  }
+  assert.equal(attacks, starLimit - 2)
+  assert.ok(hero.cd[2])
+})
+
+test('night assassin can earn the last star from a minion and strike a champion beyond melee reach', () => {
+  const { sim, hero, foe } = starDuel()
+  sim.spawnWave()
+  const minion = sim.units.find(u => u.kind === 'minion' && u.team !== hero.team)
+  Object.assign(minion, mid(1), { stun: 1 })
+  hero.cd[0] = hero.cd[1] = hero.cd[3] = 3
+  hero.stars = starLimit - 1
+  hero.starTime = 2
+  const order = think(sim, hero)
+  assert.equal(order.target, minion.id)
+  assert.equal(order.cast, undefined)
+  for (let frame = 0; frame < 16 && !hero.cd[2]; frame++) sim.tick()
+  assert.ok(hero.cd[2] && foe.hp < foe.maxHp)
+  assert.equal(hero.stars, 2)
+})
+
+test('night assassin prefers a safe return over Flash and avoids a tower at the anchor', () => {
+  const { sim, hero } = starDuel()
+  hero.returning = true
+  hero.recast[0] = 4
+  hero.anchor = mid(-4)
+  signalBots(sim, hero.team, 'retreat', hero.x, hero.y)
+  assert.equal(think(sim, hero).cast.skill, 0)
+  hero.anchor = sim.structures.find(t => t.team === 1 && t.kind === 'tower')
+  assert.equal(think(sim, hero).cast.skill, 4)
+})
+
+test('night assassin waits for allies and level six to start a boss but can steal it sooner', () => {
+  const { sim, hero, ally } = starDuel()
+  const den = map.camps.find(p => p.kind === 'titan')
+  sim.time = sim.epicAt.titan
+  sim.spawnMonster(den)
+  const boss = sim.units.find(u => u.type === 'titan')
+  Object.assign(hero, { x: den.x, y: den.y + 4 })
+  assert.equal(think(sim, hero).target, null)
+  Object.assign(ally, { x: den.x, y: den.y + 1 })
+  assert.equal(think(sim, hero).target, boss.id)
+  hero.level = 4
+  hero.ranks = [2, 1, 0, 1]
+  assert.equal(think(sim, hero).target, null)
+  boss.hp = 100
+  assert.equal(think(sim, hero).cast.skill, 5)
+})
+
+test('night assassin clears camps with Smite in jungle and keeps default spells in lane', () => {
+  const room = createRoom('solo')
+  const host = addPlayer(room, '房主')
+  const send = msg => assert.equal(rosterAction(room, host, msg, 0), undefined)
+  send({ op: 'bot', id: 1, hero: 7, lane: 1 })
+  send({ op: 'bot', id: 5, hero: 7, lane: 0 })
+  send({ op: 'start' })
+  send({ op: 'select', hero: 1 })
+  finishDraft(room)
+  const { sim } = room
+  const [, jungle, top] = sim.heroes
+  assert.deepEqual(jungle.spells, [0, 6])
+  assert.deepEqual(top.spells, defaultSpells)
+  let smote = false
+  for (let frame = 0; frame < 600 && jungle.cs < 2; frame++) {
+    sim.tick()
+    if (sim.events.some(e => e.src === jungle.id && e.spell === 'smite')) smote = true
+  }
+  assert.equal(jungle.cs, 2)
+  assert.ok(smote)
 })

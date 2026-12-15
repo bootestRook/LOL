@@ -270,10 +270,7 @@ export function forest(map, batch, shadows, rand) {
       if (r > 3.5) pine(x, y, h * .83, 2.81)
       continue
     }
-    if (map.spawns.some(p => {
-      const sign = p.x < p.y ? 1 : -1
-      return Math.hypot(x - p.x - sign * 2.1, y - p.y + sign * 2.1) <= 26
-    })) {
+    if (map.courts.some(p => Math.hypot(x - p.x, y - p.y) <= 26)) {
       crag(x,y,0,r,.67,stones[2],true)
       bramble(x + .41 * r, y - .22 * r,.27,.8)
       continue
@@ -366,10 +363,10 @@ export function forest(map, batch, shadows, rand) {
     }
   }
 
-  for (const points of map.lanes) {
+  for (const [index, points] of map.lanes.entries()) {
     const road = path(points)
     for (let d = 19; d < road.length - 19; d += .32) {
-      const [x, y] = road.at(d, (rand() < .5 ? -1 : 1) * (3.15 + rand() * 2.09))
+      const [x, y] = road.at(d, (rand() < .5 ? -1 : 1) * (map.laneWidths[index] / 2 - .5 + rand() * 2.09))
       if (Math.abs(x - y) < 10) continue
       at(x, y)
       const height = .21 + rand() * .24
@@ -387,10 +384,10 @@ export function forest(map, batch, shadows, rand) {
   const river = path(map.river)
   for (let d = 2; d < river.length - 2; d += .35) {
     const sign = rand() < .5 ? 1 : -1
-    const edge = Math.min(d, river.length - d, Math.abs(d - river.length * .5) - 4.85)
+    const edge = Math.min(d, river.length - d, Math.abs(d - river.length * .5) - map.laneWidths[1] / 2)
     if (edge < 1.72) continue
     const marsh = Math.max(0, 1 - Math.abs(edge - 2.9) / 8.5)
-    const [x, y] = river.at(d, sign * (3.85 + rand() * 1.5 + marsh * 1.47))
+    const [x, y] = river.at(d, sign * (map.riverWidth / 2 - 1.3 + rand() * 1.5 + marsh * 1.47))
     if (nearPit(x, y, 6.3)) continue
     at(x, y)
     leaves(x, y, 0, rand() * .58 + .29)

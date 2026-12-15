@@ -27,7 +27,7 @@ export function breeze(group, clock, map, plants, rand, still, player) {
   if (!still) {
     map.spawns.forEach(({x,y}, team) => {
       for (let i = 0; i < 39; i++) {
-        const a = rand() * 6.28, r = Math.sqrt(rand()) * 5.4
+        const a = rand() * 6.28, r = Math.sqrt(rand()) * map.fountainRadius
         flare(x + r * Math.cos(a), y + r * Math.sin(a), .04, .116 + rand() * .102, team ? 0xffae64 : 0x7ceaff, .91, 1)
       }
     })

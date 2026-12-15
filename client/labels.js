@@ -1,4 +1,5 @@
-import { heroes } from '../shared/data.js'
+import { heroes, starLimit } from '../shared/data.js'
+import { structure } from '../shared/aim.js'
 
 const ink = '#071219'
 const gold = '#ebcf8e'
@@ -7,8 +8,9 @@ const height = (kind, type) => {
   if (kind === 'keg') return 1.57
   if (kind === 'monster') return monsterHeight[type]
   if (kind === 'minion') return type === 'super' ? 2.24 : 1.57
-  if (kind === 'tower') return 4.75
-  if (kind === 'core') return 5.25
+  if (kind === 'tower') return 5.6
+  if (kind === 'inhibitor') return 3.6
+  if (kind === 'core') return 6.6
   return type === 2 ? 2.98 : 2.77
 }
 const clamp = (x, a, b) => Math.max(a, Math.min(x, b))
@@ -125,6 +127,59 @@ function aggro(ctx, x, y, s) {
   ctx.stroke()
 }
 
+// A floating pearl held by two curling crests. The amber points face the target.
+function waveSeal(ctx, seal, t) {
+  const { x, y, size, remaining } = seal
+  const bloom = Math.max(0, 1 - (3 - remaining) / .18)
+  const pulse = Math.sin(t * 5)
+  const scale = size * (1 + .26 * bloom + .035 * pulse)
+  ctx.save()
+  ctx.translate(x, y - size * (1.3 * pulse + 2 * bloom))
+  ctx.scale(scale, scale)
+  const glow = ctx.createRadialGradient(0, -1, 1, 0, -1, 18)
+  glow.addColorStop(0, '#ebffff')
+  glow.addColorStop(.31, '#37ffea')
+  glow.addColorStop(.58, '#078dcf99')
+  glow.addColorStop(1, '#104c9400')
+  ctx.fillStyle = glow
+  ctx.fillRect(-18, -19, 36, 36)
+  for (const side of [-1, 1]) {
+    ctx.save()
+    ctx.scale(side, 1)
+    ctx.beginPath()
+    ctx.moveTo(.6, -13)
+    ctx.bezierCurveTo(8, -9, 14, -6, 13, 3)
+    ctx.quadraticCurveTo(11, 0, 9, 0)
+    ctx.quadraticCurveTo(11, 5, 2, 9)
+    ctx.bezierCurveTo(8, 1, 6, -3, .6, -13)
+    ctx.strokeStyle = '#053a56'
+    ctx.lineWidth = 2.7
+    ctx.stroke()
+    ctx.fillStyle = '#36eed6'
+    ctx.fill()
+    ctx.beginPath()
+    ctx.moveTo(2, -11)
+    ctx.quadraticCurveTo(10, -6, 11, -2)
+    ctx.strokeStyle = '#e7ffff'
+    ctx.lineWidth = 1.6
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.ellipse(4, 11, 1.45, 2.7, .62, 0, Math.PI * 2)
+    ctx.strokeStyle = '#503015'
+    ctx.stroke()
+    ctx.fillStyle = '#ffe283'
+    ctx.fill()
+    ctx.restore()
+  }
+  ctx.beginPath()
+  ctx.moveTo(0, -7)
+  ctx.bezierCurveTo(1, -4, 7, 2, 0, 5)
+  ctx.bezierCurveTo(-7, 2, -1, -4, 0, -7)
+  ctx.fillStyle = '#ffffed'
+  ctx.fill()
+  ctx.restore()
+}
+
 function bar(ctx, mark, s, chip) {
   const { unit, x, y, w, h, color, self, hero, large } = mark
   const { hp, maxHp, shield = 0, locked, recall, stun, airborne } = unit
@@ -198,11 +253,21 @@ function bar(ctx, mark, s, chip) {
   if (recall > 0) {
     ctx.fillStyle = '#b5faff'
     ctx.fillRect(left, top + height + 3, w * (1 - recall / 4), 2)
+  } else if (unit.stars) {
+    const step = Math.round(9 * s)
+    const start = Math.round(x - starLimit * step / 2)
+    const y = top + height + 3
+    ctx.fillStyle = ink
+    ctx.fillRect(start - 1, y, step * starLimit + 1, mp + 2)
+    for (let i = 0; i < starLimit; i++) {
+      ctx.fillStyle = unit.stars === starLimit ? '#ffdf84' : i < unit.stars ? '#d6b2ff' : '#524668'
+      ctx.fillRect(start + i * step, y + 1, step - 1, mp)
+    }
   }
   if (mark.named) {
     const control = airborne ? '击飞' : stun > 0 ? '眩晕' : unit.root ? '定身' : ''
-    const status = control || (recall > 0 ? '回城中' : unit.name)
-    const textColor = control ? '#ffd95b' : recall > 0 ? '#96ffff' : self ? '#fff0bc' : '#fff'
+    const status = control || (unit.untargetable ? '不可选中' : recall > 0 ? '回城中' : unit.name)
+    const textColor = control ? '#ffd95b' : unit.untargetable ? '#e3c6ff' : recall > 0 ? '#96ffff' : self ? '#fff0bc' : '#fff'
     caption(ctx, status, x, top - 10 * s, s * 13, textColor, w + 4 * s)
   }
 }
@@ -218,7 +283,7 @@ function arrange(marks, s) {
     const covered = m.unit.inBrush
     const offset = (covered ? 0 : m.hero || m.unit.locked ? 10 : 0) * s
     const r = m.w / 2 + (covered ? 21 * s : offset) + 1
-    const bottom = (m.hero || m.unit.locked ? 10 : m.large ? 7 : 3) * s
+    const bottom = (m.unit.stars ? 15 : m.hero || m.unit.locked ? 10 : m.large ? 7 : 3) * s
     const base = m.y
     let x = m.x - offset
     const limit = m.y - (m.large ? 38 : 6) * s
@@ -240,12 +305,16 @@ function arrange(marks, s) {
     }
     m.x = x + offset
     m.y = Math.max(limit, m.y)
-    const important = m.self || m.unit.stun || m.unit.airborne || m.unit.root || m.unit.recall
+    const important = m.self || m.unit.stun || m.unit.airborne || m.unit.root || m.unit.recall || m.unit.untargetable
     m.named =
       (m.hero || m.epic) &&
       (!crowded || important || m.epic) &&
       !boxes.some((b) => Math.abs(x - b.x) < r + b.r && m.y + bottom > b.top && m.y - 22 * s < b.bottom)
     boxes.push({ x, top: m.y - (m.named ? 22 * s : m.aggro ? 16 * s : bottom), bottom: m.y + bottom, r })
+    if (m.seal) {
+      const { x, y, size } = m.seal
+      boxes.push({ x, top: y - 16 * size, bottom: y + 15 * size, r: 16 * size })
+    }
   }
   return boxes
 }
@@ -292,7 +361,7 @@ export function createLabels(canvas, myId) {
     })
     if (numbers.length > 22) numbers.shift()
   }
-  function draw(t, units, project) {
+  function draw(t, units, project, waveMarks) {
     const width = innerWidth,
       screen = innerHeight
     const s = clamp(Math.min(screen / 755, width / 1140), 0.74, 1.26)
@@ -315,7 +384,11 @@ export function createLabels(canvas, myId) {
         hero = kind === 'hero',
         small = kind === 'minion' && type !== 'super'
       const epic = type === 'dragon' || type === 'titan'
-      const large = hero || epic || kind === 'tower' || kind === 'core' || kind === 'keg'
+      const large = hero || epic || structure(unit) || kind === 'keg'
+      const remaining = waveMarks.get(id)
+      const size = large ? s : .81 * s
+      // Anchor to the head even if the bar shifts sideways in a crowded fight.
+      const seal = remaining == null ? null : { x: p.x, y: p.y - 10 * size, size, remaining }
       const w = self ? 94 : hero ? 84 : small ? 25 : kind === 'core' ? 120 : large ? 98 : 44
       const h = self ? 7 : large ? 6 : small ? 3 : 4
       const color = self
@@ -327,6 +400,7 @@ export function createLabels(canvas, myId) {
             : '#ff5848'
       marks.push({
         unit,
+        seal,
         aggro: kind === 'minion' && unit.target === myId,
         self,
         hero,
@@ -336,7 +410,7 @@ export function createLabels(canvas, myId) {
         w: kind === 'keg' ? 3 * Math.round(13 * s) - 2 : Math.round(w * s),
         h: Math.round(h * s),
         x: p.x,
-        y: p.y - (large ? 12 : 6) * s,
+        y: p.y - (seal ? 36 * size : (large ? 12 : 6) * s),
       })
     }
     const boxes = arrange(marks, s)
@@ -344,6 +418,7 @@ export function createLabels(canvas, myId) {
       const m = marks[i],
         hit = impacts.get(m.unit.id)
       const chip = hit ? hit.amount * Math.min(1, (0.4 - (t - hit.t)) * 3.5) : 0
+      if (m.seal) waveSeal(ctx, m.seal, t)
       bar(ctx, m, s, chip)
     }
     for (let i = numbers.length - 1; i >= 0; i--) {

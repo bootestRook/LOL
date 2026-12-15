@@ -81,6 +81,18 @@ const faces = [
     strength: 0.9,
     shade: [1.02, 1.15, 1.2],
   },
+  {
+    eye: [-20, 2183, 110, 36],
+    art: [1121, 217, -24, 1],
+    tilt: 0.045,
+    size: [31, 24],
+    lip: [-17.5, 2107, 1109, 301],
+    scale: 1.13,
+    skew: 0.36,
+    smirk: 0.24,
+    strength: 0.8,
+    shade: [1.08, 1.23, 1.32],
+  },
 ]
 const loader = new TextureLoader()
 // Use the original skinned surface and its lighting. Limiting projection

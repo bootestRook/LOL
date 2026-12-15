@@ -7,6 +7,39 @@ const hero = { x: 60, y: 60, speed: 2.6, hp: 100, r: 0.6 }
 const right = { x: 1, y: 0, attack: false }
 const left = { x: -1, y: 0, attack: false }
 
+test('a short move cannot visually overshoot its destination while waiting for the next tick', () => {
+  for (const fps of [30, 60, 90, 144, 240]) {
+    const end = { x: 60.06, y: 60.04 }
+    const order = { ...right, moveTo: end }
+    let shown = hero
+    for (let frame = 1; frame <= Math.ceil(fps / 20); frame++) {
+      const next = playerMotion(shown, hero, order, 1 / fps, frame / fps)
+      assert.ok(next.x <= end.x && next.x >= shown.x)
+      assert.ok(next.y <= end.y && next.y >= shown.y)
+      shown = next
+    }
+    assert.deepEqual(shown, end)
+  }
+})
+
+test('an automatic chase moves at a uniform screen speed between the host samples', () => {
+  for (const extra of [{ cast: { chase: true } }, { priority: 'hero' }]) {
+    const order = { x: 0, y: 0, ...extra }
+    for (const fps of [30, 60, 90, 144, 240]) {
+      let shown = hero
+      for (let frame = 1; frame <= fps; frame++) {
+        const time = frame / fps
+        const tick = Math.floor(time * 20)
+        const from = { ...hero, x: hero.x + tick * hero.speed / 20 }
+        const to = { ...hero, x: from.x + hero.speed / 20 }
+        const pos = playerMotion(shown, to, order, 1 / fps, time - tick / 20, from)
+        assert.ok(Math.abs((pos.x - shown.x) * fps - hero.speed) < 1e-7)
+        shown = pos
+      }
+    }
+  }
+})
+
 test('continuous movement and reversals respond on every render between 20 Hz updates', () => {
   for (const fps of [30, 60, 90, 144, 240]) {
     const me = { ...hero }

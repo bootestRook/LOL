@@ -21,6 +21,7 @@ const sources = {
   minion: ['小兵', 'minion'],
   monster: ['野怪', 'star'],
   core: ['主晶', 'shield'],
+  inhibitor: ['兵营水晶', 'shield'],
   tower: ['防御塔', 'tower'],
 }
 
@@ -92,7 +93,7 @@ export function createAnnouncements(banner, feed, me, sound) {
       ? titles[cue] ?? '击杀'
       : e.kind === 'boss'
         ? '击败了' + (e.targetType === 'dragon' ? '苍龙' : '山岳巨灵')
-        : '摧毁防御塔'
+        : '摧毁' + sources[e.targetKind][0]
     const row = document.createElement('div')
     row.className = side
     row.innerHTML = src + label + (kill ? portrait(e.targetType) : '')

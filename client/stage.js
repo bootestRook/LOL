@@ -19,10 +19,10 @@ function guardians(scene) {
   models.load(asset('/art/guardian.glb'), ({ scene: model }) => {
     if (released) return free(model)
     for (const [x, y, rot] of [
-      [0.2, 110, 0.92],
-      [10, 119.8, 2.18],
-      [119.8, 10, -2.22],
-      [110, 0.2, -0.96],
+      [0.2, map.size - 15, 0.92],
+      [15, map.size - 0.2, 2.18],
+      [map.size - 0.2, 15, -2.22],
+      [map.size - 15, 0.2, -0.96],
     ]) {
       const m = model.clone()
       m.position.set(x, 1.5, y)

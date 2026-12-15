@@ -1,4 +1,4 @@
-import { gates } from './paving.js'
+import { gates, stairs } from './paving.js'
 
 const TAU = Math.PI * 2
 const stone = 0x757f84, dark = 0x343d4d, edge = 0xb7b9ac
@@ -8,27 +8,63 @@ const teams = [
   { cloth: 0xb93141, shadow: 0x602539, lit: 0xff6647 },
 ]
 
-// Collapsed corner keep with a hollow roof and weathered upper stones.
-function keep({ at, surface, lathe }, x, y, rand) {
+// The corner shop faces the healing circle. Keep the counter on the
+// unwalkable plinth so the whole fountain stays open for the team.
+function shop({ at, surface, lathe, face }, x, y, sign, team, lights) {
   at(x, y)
-  surface(6)
+  const u = sign * Math.SQRT1_2
+  const point = (w, d, h, color) => [x + (d + w) * u, y + (w - d) * u, h, color]
+  surface(1)
   lathe(x, y, 0, [
-    [-3, 2.8, dark], [.43, 2.68, stone], [.65, 2.45, dark],
-    [1.53, 2.34, stone], [1.62, 2.49, dark], [1.91, 2.6, stone],
-    [2.04, 2.53, edge], [2.04, 1.55, stone], [1.73, 1.51, dark], [1.41, 1.41, 0x17252c],
-  ], 16, .21)
-  for (let i = 0; i < 8; i++) {
-    const a = i * TAU / 8, dx = Math.cos(a), dy = Math.sin(a)
-    const h = i === 2 || i === 6 ? .35 : .75 + rand() * .43
-    lathe(x + dx * 2.05, y + dy * 2.05, 1.91, [
-      [0, .72, dark], [h - .1, .64, stone], [h, .52, i % 2 === 0 ? 0x7d8b55 : 0xa4aca0],
-    ], 4, a + Math.PI / 4, .27)
-    if (i % 3) lathe(x + dx * .64, y + dy * .64, 1.35,
-      [[0, .59, dark], [.46, .39, 0x506051]], 5, a, .6)
-  }
+    [-3, 2.86, dark], [.74, 2.8, stone], [.85, 2.91, edge], [1, 2.7, dark],
+    [1.08, 2.73, gold], [1.1, 2.61, 0x824631],
+  ], 12)
   surface(0)
+  for (const k of [-1, 1]) {
+    for (const d of [-1, 1]) {
+      const [a, b] = point(k * 1.44, d)
+      lathe(a, b, 1.1, [[0, .24, dark], [.24, .23, gold], [.3, .16, bronze],
+        [2.04, .14, 0x9d3721], [2.19, .24, gold], [2.4, .39, 0x592519]], 8)
+    }
+    const [a, b] = point(k * 1.86, 1.47)
+    lathe(a, b, 1.64, [[0, .043, gold], [.26, .11, 0xcf3714], [.34, .21, gold],
+      [.46, .33, 0xff571c], [.77, .36, 0xffd060], [1.02, .29, 0xff8521],
+      [1.1, .19, gold], [1.16, .054, bronze], [1.82, .045, bronze]], 8)
+    lights.push([a, b, 2.37, 0xff8522, 1.97])
+  }
+  // A wood counter, brass bands and rows of coloured bottles.
+  const lip = (w, d, h, color) => point(w * 1.55, d, h, color)
+  face(lip(-1, 2, 1.08, bronze), lip(1, 2, 1.08, bronze), lip(1, 2, 1.73, gold), lip(-1, 2, 1.73, gold))
+  face(lip(-1, 2, 1.73, gold), lip(1, 2, 1.73, gold), lip(1, .87, 1.73, bronze), lip(-1, .87, 1.73, bronze))
+  for (const k of [-2, -1, 0, 1, 2]) {
+    const [a, b] = point(k * .54, 1.66 - .12 * (k % 2))
+    const tint = [0xdd3727, 0x6ffaba, team.lit, 0xff7915, 0x9483ff][k + 2]
+    lathe(a, b, 1.73, [[0, .19, bronze], [.23, .24, tint], [.34, .12, tint],
+      [.41, .09, glint], [.48, .12, gold]], 6)
+  }
+  // Four curved tiled slopes, each finished with upturned gilt eaves.
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2
+    const tile = (t, r, h, color) => point(
+      r * (Math.cos(a) + t * Math.sin(a)), r * (Math.sin(a) - t * Math.cos(a)),
+      h + .43 * t ** 4 * (r / 2.4) ** 2, color)
+    for (let j = 0; j < 12; j++) {
+      const p = j / 6 - 1, q = (j + 1) / 6 - 1
+      const band = (r, h, shade, end, z, tint) => face(
+        tile(p, r, h, shade), tile(q, r, h, shade), tile(q, end, z, tint), tile(p, end, z, tint))
+      band(2.26, 3.12, 0x69251f, 2.39, 3.29, gold)
+      band(2.39, 3.29, gold, 2.4, 3.38, glint)
+      const darkTile = j % 2 ? team.shadow : 0x234457
+      band(2.4, 3.38, darkTile, 1.52, 3.61, team.cloth)
+      band(1.52, 3.61, darkTile, .91, 3.93, team.cloth)
+      band(.91, 3.93, darkTile, .12, 4.84, 0x619697)
+    }
+    face(tile(1, 2.55, 3.55, glint), tile(.91, 2.3, 3.47, gold),
+      tile(.91, 1.51, 3.69, bronze), tile(1, .57, 4.75, gold))
+  }
+  lathe(x, y, 4.68, [[0, .44, bronze], [.15, .42, gold], [.27, .27, dark],
+    [.52, .34, team.lit], [.77, .18, glint], [1.2, 0, gold]], 8)
 }
-
 // The stepped plinth meets the dragon model's feet at 1.5 above the playfield.
 function plinth({ at, surface, lathe, face }, x, y, team) {
   at(x, y)
@@ -253,21 +289,20 @@ function steeple({ surface, lathe, face }, x, y, team) {
 
 // The low edging follows the seven painted treads down to the grass.
 function stairRails({ at, surface, lathe }, cx, cy, side, team, shadows) {
-  for (const [angle, offset] of gates) {
+  for (const { angle, offset, width, start } of gates) {
     const dx = Math.cos(angle) * side, dy = Math.sin(angle) * side
-    const width = offset ? 3.52 : 3.87
     for (const k of [-1, 1]) {
       const v = offset + k * (width + .23)
-      for (let i = 0; i < 7; i++) {
-        const d = 20.28 + i * .72
+      for (let i = 0; i < stairs.rows; i++) {
+        const d = start + (i + .5) * stairs.depth
         const x = cx + dx * d - dy * v, y = cy + dy * d + dx * v
         const h = .38 - .04 * i
         at(x, y)
         surface(i % 3 ? 1 : 6)
         lathe(x, y, 0, [
-          [-.08, .51, dark], [h - .07, .49, stone], [h, .416, i % 3 ? edge : 0x949d87],
+          [-.08, .389, dark], [h - .07, .385, stone], [h, .34, i % 3 ? edge : 0x949d87],
         ], 4, angle + Math.PI / 4)
-        if (i === 0 || i === 6) {
+        if (i === 0 || i === stairs.rows - 1) {
           lathe(x, y, h, [[-.04, .41, dark], [.04, .39, gold], [.09, .3, bronze],
             [.1, .23, team.shadow], [.17, 0, team.cloth]], 4, angle)
         }
@@ -282,14 +317,13 @@ function stairRails({ at, surface, lathe }, cx, cy, side, team, shadows) {
 // Gaps between discs are playable gates and never receive connecting masonry.
 function ramparts(map, batch, fires, shadows, team, index) {
   const { at, face, lathe, surface } = batch
-  const spawn = map.spawns[index]
-  const side = spawn.x < spawn.y ? 1 : -1
-  const cx = spawn.x + side * 2.1, cy = spawn.y - side * 2.1
+  const { x: cx, y: cy } = map.courts[index]
+  const side = cx < cy ? 1 : -1
   stairRails(batch, cx, cy, side, team, shadows)
   const walls = map.walls.map(w => ({
     ...w, distance: Math.hypot(w.x - cx, w.y - cy),
     angle: Math.atan2(side * (w.y - cy), side * (w.x - cx)),
-  })).filter(w => w.distance > 15 && w.distance <= 26).sort((a, b) => a.angle - b.angle)
+  })).filter(w => w.distance > 15 && w.distance <= 26 && w.angle >= -Math.PI / 2 && w.angle <= 0).sort((a, b) => a.angle - b.angle)
   function joins(a, b) {
     return b && Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r
   }
@@ -395,7 +429,7 @@ function ramparts(map, batch, fires, shadows, team, index) {
 
 // A common edge-local frame keeps masonry aligned around both corners.
 // d is the distance along a rampart from its base corner. v points inwards.
-export function pavilions(map, batch, { fires }, shadows, rand) {
+export function pavilions(map, batch, { fires, lights }, shadows, rand) {
   const { at, face, surface } = batch
   const size = map.size
   for (let side = 0; side < 4; side++) {
@@ -410,7 +444,7 @@ export function pavilions(map, batch, { fires }, shadows, rand) {
     const allied = (side < 2) === (map.spawns[0].x > map.spawns[0].y)
     const team = teams[allied ? 0 : 1]
     const brightness = [.75, .96, .93, .69][side]
-    const lamps = [6.35, 13.65, 43, 69, 103]
+    const lamps = [7.5, 11.5, 18.5, 52, 86, 129]
     function lit(d, v, z, color) {
       let nearest = 4
       for (const lamp of lamps) nearest = Math.min(nearest, Math.abs(lamp - d))
@@ -480,7 +514,7 @@ export function pavilions(map, batch, { fires }, shadows, rand) {
       }
       surface(moss ? 6 : 1)
       block(d, -.33, .83, .992, h + .33, moss ? 0x71885d : 0x88918f)
-      const merlon = (i / 2) % 2 && Math.abs(d - 10) > 2.5 && (home || rand() < .51)
+      const merlon = (i / 2) % 2 && Math.abs(d - 15) > 2.5 && (home || rand() < .51)
       if (merlon) {
         const width = home ? .64 + rand() * .19 : .51 + rand() * .31
         const rise = home ? .24 + rand() * .42 : .43
@@ -497,14 +531,14 @@ export function pavilions(map, batch, { fires }, shadows, rand) {
       shadows.push([x + .61, y + .48, 1.89, .58])
       surface(0)
     }
-    sill(17.25)
-    const [sx, sy] = point(10, .2)
+    sill(21.5)
+    const [sx, sy] = point(15, .2)
     plinth(batch, sx, sy, team)
     shadows.push([sx + 1.7, sy + 1.59, 3.32, 1])
     arcade(batch, point, rand, team, side < 2 ? 1 : -1, side % 2 === 0)
     if (side % 2 === 0) {
-      const [x, y] = point(-1.3, -1.3)
-      keep(batch, x, y, rand)
+      const [x, y] = point(.25, .25)
+      shop(batch, x, y, side === 2 ? 1 : -1, team, lights)
     }
     for (const d of [2.45, 14.3, 20.45]) {
       const [x, y] = point(d, -1.74)

@@ -1,4 +1,5 @@
 import { brushAt, map } from '../shared/map.js'
+import { structure } from '../shared/aim.js'
 import { brushReveal, visionRadius, ward } from '../shared/vision.js'
 
 // Trace the same rounded strips as brushAt, once for both fog canvases.
@@ -12,8 +13,6 @@ const patches = map.brush.map(({ x, y, dx, dy, r }) => {
   cover.addPath(path)
   return path
 })
-
-const structure = (u) => u.kind === 'tower' || u.kind === 'core'
 
 export function clearSight(ctx, team, units, wards, reveals, light) {
   ctx.globalCompositeOperation = 'destination-out'

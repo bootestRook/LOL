@@ -94,6 +94,7 @@ export function createBattle(
     project: world.project,
     miniWorld: minimap.toWorld,
     getMe: () => me,
+    gameTime: () => state.time,
     getUnits: () => state.units,
     getWards: () => state.wards,
     displayed: world.displayed,
@@ -145,7 +146,7 @@ export function createBattle(
       banner(`<img src="${head(ally.type)}" alt="">${esc(ally.name.slice(0, 6))}　${signalLabels[s.kind]}`)
   }
   function updateUI() {
-    if (selected != null && !state.units.some((u) => u.id === selected && !u.hidden && u.hp)) selected = null
+    if (selected != null && !state.units.some((u) => u.id === selected && !u.hidden && !u.untargetable && u.hp)) selected = null
     refreshHud()
     $('#wound').style.opacity = me.hp ? Math.max(0, (0.35 - me.hp / me.maxHp) * 2.3) : 0
     $('#field').classList.toggle('dead', !me.hp)
@@ -173,12 +174,15 @@ export function createBattle(
     if (!me.hp && !dead) controls.cancel()
     if (dead && me.hp && (settings.recenter || settings.locked)) {
       watchId = null
-      world.jump(me)
+      world.home(me)
     }
-    if (prev.recall > 0 && !me.recall && me.canShop && me.hp) world.jump(me)
     if (watchId != null && !state.units.find((u) => u.id === watchId)?.hp) watchId = null
     world.receive(state)
-    for (const e of state.events) sound.event(e, me, state.units)
+    for (const e of state.events) {
+      if (e.kind === 'recall' && e.src === id) world.home(me)
+      sound.event(e, me, state.units)
+      if (e.kind === 'tideHit' && e.src === id && e.skill === 0 && e.second) controls.landStrike(e.target)
+    }
     if (state.winner === null) announcements.receive(state)
     updateUI()
     if (state.winner !== null && !ended) {
@@ -206,6 +210,7 @@ export function createBattle(
     const t = ms * 0.001,
       dt = Math.min(t - lastT, 0.12)
     lastT = t
+    pointer.flush()
     const pan = controls.pan()
     if (pan) watchId = null
     const lookingAt = peek || state.units.find((u) => u.id === watchId)

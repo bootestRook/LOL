@@ -2,6 +2,7 @@
 export const skillKeys = ['Q', 'E', 'R', 'W', 'D', 'F']
 export const skillOrder = [0, 3, 1, 2, 4, 5]
 export const castBuffer = 0.15
+export const starLimit = 6
 
 // A cast starts immediately. Reserve just the contact part of the pose before
 // the next hero action. Summoner spells can be used during this interval.
@@ -14,9 +15,9 @@ export function castTime(type, index, second = false) {
   return mode === 'line' ? 0.15 : 0.1
 }
 
-// The battlefield is 120 metres across. Keep movement on a 15,000-unit scale.
+// Movement and ability ranges share the same 125 game units per metre.
 export const movementSpeed = (unitsPerSecond) => unitsPerSecond / 125
-export const firstWaveAt = 65
+export const firstWaveAt = 15
 export const waveInterval = 30
 
 export function cooldown(hero, index) {
@@ -138,10 +139,12 @@ export function validSpells(pair) {
 export function skillFor(hero, index) {
   if (index >= 4) return summoners[hero.spells[index - 4]]
   const skill = heroes[hero.type].skills[index]
+  if (hero.type === 7 && index === 0) return hero.returning ? skill.recast : skill
   return hero.recast?.[index] ? skill.recast : skill
 }
 
 export function manaCost(hero, index) {
+  if (hero.type === 7 && index === 0 && hero.recast?.[0]) return 0
   const skill = skillFor(hero, index)
   return skill.manaPerRank ? skill.mana + (Math.max(1, hero.ranks[index]) - 1) * skill.manaPerRank : skill.mana
 }
@@ -531,8 +534,8 @@ export const heroes = [
     atk: 66,
     range: 2.1,
     speed: movementSpeed(345 * 1.5),
-    interval: 0.9,
-    windup: 0.2,
+    interval: 1 / 0.651,
+    windup: 0.3,
     passive: {
       name: '双潮',
       desc: '每次施放英雄技能，3 秒内下两次普攻获得 40% 攻速。1、7、13 级时首击回复 20、30、40 能量，次击回复一半。',
@@ -547,10 +550,12 @@ export const heroes = [
         mana: 50,
         mode: 'line',
         range: 1200 / 125,
-        projectileSpeed: 1800 / 125,
+        // Match the 1.5× pace of base movement without extending cast range.
+        projectileSpeed: movementSpeed(1800 * 1.5),
         radius: 60 / 125,
         recast: {
           name: '逐浪',
+          dashSpeed: movementSpeed(1350 * 1.5),
           desc: '飞向 10 米内被听澜标记的敌人。抵达时目标已损生命比例越高，伤害越高，最多翻倍。',
           second: true, recovery: 0, mana: 25, mode: 'self', range: 1250 / 125, radius: 0.6,
         },
@@ -587,6 +592,7 @@ export const heroes = [
       },
       {
         name: '借渡',
+        dashSpeed: movementSpeed(1350),
         recovery: 0,
         desc: '冲向己方英雄、小兵或观星灯，获得 2 秒护盾。目标为友方英雄时也为其护盾。可对自己施放。',
         cd: 8,
@@ -601,6 +607,77 @@ export const heroes = [
           desc: '获得 10% 至 26% 全能吸血，持续 4 秒。惩戒与点燃不触发。',
           second: true, recovery: 0, mana: 25, mode: 'self', range: 0, radius: 1.1,
         },
+      },
+      ...defaultSummoners,
+    ],
+  },
+  {
+    name: '夜衡',
+    role: '刺客',
+    color: '#c099ff',
+    hp: 1060,
+    mana: 340,
+    manaRegen: 1.6,
+    atk: 66,
+    range: 2.1,
+    speed: movementSpeed(345 * 1.5),
+    interval: 0.86,
+    windup: 0.15,
+    passive: {
+      name: '连星',
+      desc: `普攻或英雄技能每命中一名敌方英雄、小兵或野怪获得一枚星印，持续 3 秒。累计命中 ${starLimit} 次，攻击力提高 11 加自身等级，解锁天轨五斩 5 秒。再次命中刷新时间。`,
+    },
+    skills: [
+      {
+        name: '星遁',
+        desc: '向指定位置突进，伤害沿途敌人并眩晕 0.5 秒。5 秒内可再突进一次，仅首段耗蓝。',
+        cd: 11,
+        cdPerRank: 1,
+        mana: 50,
+        window: 5,
+        mode: 'circle',
+        blink: true,
+        range: 4.4,
+        radius: 0.8,
+        recovery: 0.15,
+        recast: {
+          name: '归轨',
+          desc: '第二次突进后 5 秒内再按 Q，回到首次起点。返回或任一段超时后开始冷却。',
+          second: true, recovery: 0.1, mana: 0, mode: 'self', blink: true, range: 0, radius: 0.8,
+        },
+      },
+      {
+        name: '引星',
+        desc: '立即重置普攻。3 秒内下一次普攻射程延至 4.2 米，对非建筑敌人附加伤害。仍只积一印。',
+        cd: 13,
+        cdPerRank: 1,
+        mana: 35,
+        mode: 'self',
+        range: 0,
+        radius: 4.2,
+        recovery: 0,
+      },
+      {
+        name: '天轨五斩',
+        desc: `消耗 ${starLimit} 枚星印，解除减速和定身，向前连斩五次，期间无法选中。每斩命中可重新积印。每多命中一名英雄，伤害降低 15%，最低为 70%。`,
+        cd: 36,
+        cdPerRank: 6,
+        mana: 90,
+        mode: 'line',
+        range: 4.8,
+        radius: 1.8,
+        recovery: 0.9,
+      },
+      {
+        name: '晷界',
+        desc: '解除减速和定身，短暂无法选中，伤害周围敌人并留阵 3 秒。触边再受伤，减速 90% 一秒，装备减伤降低 40% 持续 3 秒。圈内与触边伤害各命中一次可积两印。阵内可限额抵挡一次伤害。',
+        cd: 17,
+        cdPerRank: 1,
+        mana: 65,
+        mode: 'self',
+        range: 0,
+        radius: 3.2,
+        recovery: 0.35,
       },
       ...defaultSummoners,
     ],
@@ -651,6 +728,7 @@ const builds = [
   [0, 6, 3, 9, 4, 7],
   [10, 0, 3, 1, 5, 9],
   [0, 1, 9, 4, 10, 7],
+  [0, 1, 3, 9, 5, 10],
 ]
 
 export function recommend(heroType) {

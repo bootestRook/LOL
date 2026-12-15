@@ -119,7 +119,7 @@ function shot(sim, h, target, rank, cost) {
   const skill = heroes[h.type].skills[0]
   // Losing the target during windup cancels the shot. Once released it can
   // follow a fleeing enemy through fog, as with an ordinary ranged attack.
-  if (target.locked || !sim.visible(h.team, target) || !inside(target, h, skill.range * 1.25)) {
+  if (target.locked || target.untargetable || !sim.visible(h.team, target) || !inside(target, h, skill.range * 1.25)) {
     h.cd[0] = 0
     h.mana = Math.min(h.maxMana, h.mana + cost)
     return
@@ -132,7 +132,7 @@ function shot(sim, h, target, rank, cost) {
   const red = h.buffs.red
   if (target.kind === 'keg') sim.reveal(h.team, target, heroes[h.type].skills[1].radius, flight)
   sim.after(flight, () => {
-    if (!target.hp || target._life !== life) return
+    if (!target.hp || target.untargetable || target._life !== life) return
     const proc = consumeSpellblade(h, sim.time)
     if (target.kind === 'keg') return hitKeg(sim, h, target, damage, rank, proc)
     const dealt = sim.damage(h, target, damage + proc)

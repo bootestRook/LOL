@@ -5,22 +5,30 @@ import { mkdir } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { createCamera } from '../client/camera.js'
+import { brushAt, map } from '../shared/map.js'
 import { createGameServer } from '../server/index.js'
 import { startSolo } from './draft-test.js'
 import { Simulation } from '../server/simulation.js'
+import { troops } from '../server/minions.js'
 
+const { x, y } = map.brush[12]
+const grass = { x, y }
+const openGround = { x, y: y + 5 }
 const snapshot = Simulation.prototype.snapshot
 let sim, me, enemy, minion
 Simulation.prototype.snapshot = function (team) {
   if (!sim) {
     sim = this
     for (const hero of sim.heroes) sim.setBot(hero.id, false)
-    me = Object.assign(sim.heroes[0], { x: 55, y: 59 })
-    enemy = Object.assign(sim.heroes[5], { x: 59, y: 59 })
+    me = Object.assign(sim.heroes[0], openGround)
+    enemy = Object.assign(sim.heroes[5], { x: x + 4, y: openGround.y })
+    // Both the open ground and the warded spot are within caster range.
+    const post = { x: x + 2, y: y + 2 }
+    assert.equal(brushAt(post.x, post.y), -1)
     minion = sim.add({
       kind: 'minion', type: 'ranged', team: 1, lane: 1,
-      x: 52, y: 59, hp: 500, r: 0.4, range: 4, atk: 12, interval: 1.6,
-      speed: 1, _path: [{ x: 52, y: 59 }], _step: 0,
+      ...post, hp: 500, r: 0.4, range: troops.ranged.range, atk: 12, interval: 1.6,
+      speed: 1, _path: [post], _step: 0,
     })
   }
   return snapshot.call(this, team)
@@ -71,9 +79,8 @@ try {
   assert.equal(me._input.target, enemy.id)
   await shot('after-pulse')
 
-  const grass = { x: 55, y: 54 }
   await click(view.project(grass.x, grass.y), 'right')
-  await until(() => me.y < 54.3 && away().hidden && minion.target === null)
+  await until(() => me.y < grass.y + 0.3 && away().hidden && minion.target === null)
   await wait(450)
   assert.equal(me._input.attack, false)
   assert.equal(away().x, -1)
@@ -85,8 +92,8 @@ try {
   enemy.ward.remaining = 0.1
   await until(() => away().hidden && minion.target === null)
 
-  await click(view.project(55, 59), 'right')
-  await until(() => me.y > 58.7 && !away().hidden)
+  await click(view.project(openGround.x, openGround.y), 'right')
+  await until(() => me.y > openGround.y - 0.3 && !away().hidden)
   await page.keyboard.press('KeyS')
   await click(p)
   await page.waitForSelector('#hud-target[data-unit="5"]')

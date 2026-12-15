@@ -1,8 +1,8 @@
-import { heroes } from '../shared/data.js'
+import { castBuffer, heroes } from '../shared/data.js'
 import { contact, distSq, inside, mobile } from '../shared/aim.js'
 import { blocked } from '../shared/map.js'
 
-const [wave, shock] = heroes[6].skills
+const [wave, shock, , guard] = heroes[6].skills
 const remaining = (s, dt) => s > dt + 1e-7 ? s - dt : 0
 const waveDamage = (hero, rank) => 30 + 30 * rank + 0.9 * (hero.atk - hero.baseAtk)
 
@@ -30,7 +30,11 @@ function closeRecast(h, i) {
 function flurry(h, hits) {
   h.flurry = hits
   if (!hits) h.flurryTime = 0
-  h.interval = heroes[6].interval / (1 + h._attackSpeed + (hits ? 0.4 : 0))
+  // Keep the fraction already earned when weaving a skill between strikes.
+  // Refreshing the two charges must not reset or accelerate the timer again.
+  const interval = heroes[6].interval / (1 + h._attackSpeed + (hits ? 0.4 : 0))
+  h.attackCd *= interval / h.interval
+  h.interval = interval
 }
 
 export function onTideAttack(sim, h, target, dealt) {
@@ -53,9 +57,17 @@ export function areaDamage(sim, h, target, amount) {
 export function canRecast(sim, h, index) {
   if (index === 0) {
     const target = sim.byId.get(h.qTarget)
-    return target?.hp && distSq(h, target) <= wave.recast.range ** 2
+    return target?.hp && !target.untargetable && distSq(h, target) <= wave.recast.range ** 2
   }
   return index === 3 || h._echo.some(u => u.hp && inside(u, h, shock.recast.radius))
+}
+
+// The second press is meaningful only while a first hit can still open Q/E.
+// Do not predict a hit or expose the potential victim to the client.
+export function recastPending(h, index, time) {
+  if (index === 0 && h._wave) return true
+  return (index === 0 || index === 1) && h._windup?.skill === index &&
+    h._windup.until - time <= castBuffer + 1e-7
 }
 
 function launch(h, origin, end, rank) {
@@ -73,7 +85,7 @@ function flyWave(sim, h, dt) {
   const end = { x: p.x + step * p.dx, y: p.y + step * p.dy }
   let nearest = Infinity, victim
   for (const u of sim.units) {
-    if (u.team === h.team || !u.hp || !mobile(u)) continue
+    if (u.team === h.team || !u.hp || u.untargetable || !mobile(u)) continue
     const distance = contact(u, p, end, wave.radius)
     if (distance < nearest) {
       nearest = distance
@@ -110,10 +122,10 @@ export function stopDash(h) {
 function advanceDash(sim, h, dt) {
   const d = h._dash
   const { target, attack, rank } = d
-  if (!target.hp || (target.kind === 'ward' && !sim.byId.get(-target.id - 1)?.ward)) return stopDash(h)
+  if (!target.hp || target.untargetable || (target.kind === 'ward' && !sim.byId.get(-target.id - 1)?.ward)) return stopDash(h)
   const dx = target.x - h.x, dy = target.y - h.y
   const distance = Math.hypot(dx, dy)
-  const step = (1350 / 125 + h.speed) * dt
+  const step = ((attack ? wave.recast : guard).dashSpeed + h.speed) * dt
   const gap = attack ? (target.r + h.r) * 0.86 : 0
   const length = Math.min(step, Math.max(0, distance - gap))
   if (distance) {
@@ -128,6 +140,10 @@ function advanceDash(sim, h, dt) {
   stopDash(h)
   if (attack) {
     const damage = waveDamage(h, rank) * (2 - target.hp / target.maxHp)
+    sim.emit('tideHit', {
+      src: h.id, target: target.id, skill: 0, second: true,
+      x: target.x, y: target.y, angle: h.angle,
+    })
     drain(sim, h, sim.damage(h, target, damage))
   } else shield(sim, h, target, rank)
 }
@@ -141,7 +157,7 @@ function shield(sim, h, target, rank) {
 function slam(sim, h, rank) {
   sim.emit('tideHit', { src: h.id, skill: 1, x: h.x, y: h.y })
   const damage = 10 + 25 * rank + 0.9 * h.atk
-  h._echo = sim.units.filter(u => u.hp && u.team !== h.team && mobile(u) && inside(u, h, shock.radius))
+  h._echo = sim.units.filter(u => u.hp && !u.untargetable && u.team !== h.team && mobile(u) && inside(u, h, shock.radius))
   if (!h._echo.length) return
   h._echoUntil = sim.time + 4
   for (const u of h._echo) {
@@ -153,7 +169,7 @@ function slam(sim, h, rank) {
 
 function ebb(h, rank) {
   for (const u of h._echo) {
-    if (!u.hp || !inside(u, h, shock.recast.radius) || u.type === 'dragon' || u.type === 'titan') continue
+    if (!u.hp || u.untargetable || !inside(u, h, shock.recast.radius) || u.type === 'dragon' || u.type === 'titan') continue
     u.tideSlow = (25 + 10 * rank) / 100
     u._decay = u.tideSlow / (u.buffs?.cleanse ? 1.4 : 4)
     u._slow = Math.max(u._slow, u.tideSlow)

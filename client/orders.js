@@ -1,5 +1,5 @@
 import { brushAt, clearLine, pathfind } from '../shared/map.js'
-import { canAttack, distSq } from '../shared/aim.js'
+import { canAttack, distSq, inside } from '../shared/aim.js'
 
 const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y)
 const attackable = (me, u) => u?.hp > 0 && !u.hidden && !u.locked && canAttack(me, u)
@@ -11,18 +11,22 @@ export function createOrders(input, getMe, getUnits) {
     goal,
     lock,
     sweep = false,
+    followStrike = false,
     idle = 'auto'
   let previous = { x: 0, y: 0, attack: false, target: null, priority: null }
   let lastProgress,
     best,
     lastGoal,
+    lastMe,
     nextTick = 0
   function send(x = 0, y = 0, target = null, priority = null, extra) {
     x = Math.round(x * 1000) / 1000
     y = Math.round(y * 1000) / 1000
     const attack = target != null || !!priority
     if (
-      !extra && !previous.cast &&
+      (!extra || extra.moveTo) && !previous.cast &&
+      extra?.moveTo?.x === previous.moveTo?.x &&
+      extra?.moveTo?.y === previous.moveTo?.y &&
       x === previous.x &&
       y === previous.y &&
       attack === previous.attack &&
@@ -37,6 +41,7 @@ export function createOrders(input, getMe, getUnits) {
     route = []
     goal = lastGoal = lock = null
     sweep = false
+    followStrike = false
     idle = 'auto'
   }
   function stop(hold = false, extra) {
@@ -64,18 +69,19 @@ export function createOrders(input, getMe, getUnits) {
       const wp = route[0],
         d = distance(me, wp)
       const final = route.length === 1 && !target
-      if (d < best - 0.06 || me.stun) {
+      if (d < best - 0.06 || me.stun || me.root || me.airborne || me.dashing) {
         best = d
         lastProgress = now
       }
-      if (d < (final ? 0.16 : 0.38) || now - lastProgress > 850) {
+      if (d < (final ? 0.01 : 0.38) || now - lastProgress > 850) {
         route.shift()
         best = Infinity
         if (route.length && now - lastProgress > 850) routeTo(me, route.at(-1))
         continue
       }
-      const scale = Math.max(d, me.speed * (final ? 0.12 : 0.09))
-      send((wp.x - me.x) / scale, (wp.y - me.y) / scale, target?.id)
+      // The host clips the last step at the actual click, even if the next
+      // snapshot is late. Keep full speed on short sidesteps.
+      send((wp.x - me.x) / d, (wp.y - me.y) / d, target?.id, null, final ? { moveTo: wp } : undefined)
       return
     }
     clear()
@@ -88,7 +94,7 @@ export function createOrders(input, getMe, getUnits) {
       // Hitting a lantern changes its detonation timing. Only a direct order may target one.
       if (u.kind === 'keg' || !attackable(me, u) || (!sweep && u.team === 2)) continue
       const fromHero = distSq(me, u)
-      if (fromHero > (me.range + u.r) ** 2) continue
+      if (fromHero > (me.range + u.r + 1e-7) ** 2) continue
       // A fresh attack-move click can retarget. Between clicks keep the
       // chosen enemy while visible and in range, even as units cross.
       if (u.id === previous.target && (!sweep || !newOrder)) return u
@@ -105,23 +111,42 @@ export function createOrders(input, getMe, getUnits) {
     best = Infinity
     send(0, 0, id)
   }
+  // Q2 can be buffered before there is a marked target. Only a confirmed
+  // landing can replace an earlier route. A newer manual order always wins.
+  function cast(spell) {
+    followStrike = getMe().type === 6 && spell.skill === 0 && !!spell.second
+    input({ cast: spell })
+  }
+  function landStrike(id) {
+    if (!followStrike) return
+    followStrike = false
+    const me = getMe()
+    const victim = getUnits().find(u => u.id === id)
+    if (!me.hp || victim?.kind !== 'hero' || !attackable(me, victim) || !inside(victim, me, me.range)) return
+    clear()
+    idle = 'strike'
+    attack(id)
+  }
   function update(joy, priority, force = false, newOrder = false) {
     const now = performance.now()
-    if (!force && now < nextTick) return
-    nextTick = now + 25
     const me = getMe()
     if (!me?.hp) return
+    // Re-evaluate range on the first render of a fresh snapshot.
+    if (!force && now < nextTick && (me === lastMe || previous.recall)) return
+    lastMe = me
+    nextTick = now + 25
     // A server-side spell chase owns movement until the next manual order.
     // The next packet must go through even for a click at the hero's feet.
     if (idle === 'cast') return
     // A second finger can tap a lantern while the stick is held. Moving
     // the stick or pressing an attack button again clears that explicit lock.
     if (lock == null && (joy || priority)) {
+      followStrike = false
       // Releasing a touch attack must not replace the tap with a mouse guard target.
       idle = 'stop'
       return send(joy?.x, joy?.y, null, priority)
     }
-    if (idle === 'stop') return send()
+    if (idle === 'stop' || (followStrike && me.dashing && me.qTarget != null)) return send()
     const units = getUnits()
     const target = lock == null ? null : units.find((u) => u.id === lock)
     if (lock != null && !attackable(me, target)) clear()
@@ -137,8 +162,15 @@ export function createOrders(input, getMe, getUnits) {
       (!newOrder || lock === me.target) &&
       units.some((u) => u.id === me.target && attackable(me, u))
     ) return attack(me.target)
+    // Stay on the landed champion only while in reach. Do not chase a
+    // kicked target or start hitting bystanders when the target is gone.
+    if (idle === 'strike') {
+      const victim = units.find(u => u.id === previous.target)
+      if (attackable(me, victim) && inside(victim, me, me.range)) return
+      return stop()
+    }
     if (lock != null) {
-      if (distance(me, target) <= me.range + target.r) return attack(lock)
+      if (distance(me, target) <= me.range + target.r + 1e-7) return attack(lock)
       if (!route.length || distance(target, lastGoal) > 0.4) routeTo(me, target)
       return follow(me, now, target)
     }
@@ -161,7 +193,7 @@ export function createOrders(input, getMe, getUnits) {
     update(null, null, true, !continuous)
   }
   return {
-    issue, clear, stop, update,
+    issue, clear, stop, update, cast, landStrike,
     destination: () => (goal ? route.at(-1) ?? goal : null),
     attackTarget: () => previous.target,
   }

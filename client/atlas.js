@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { map } from '../shared/map.js'
+import { battleView } from './camera.js'
 import { createUnit } from './units.js'
 import { createStage } from './stage.js'
 import { icon } from './ui.js'
@@ -8,13 +9,13 @@ import './atlas.css'
 const middle = { x: map.size / 2, y: map.size / 2 }
 const areas = [
   ['全景', middle],
-  ['蓝方高地', map.cores[0]],
+  ['蓝方高地', map.courts[0]],
   ['上路', map.lanes[0].find((p) => p.x === p.y)],
   ['山岳巨灵', map.camps.find((c) => c.kind === 'titan')],
   ['中路', middle],
   ['苍龙', map.camps.find((c) => c.kind === 'dragon')],
   ['下路', map.lanes[2].find((p) => p.x === p.y)],
-  ['红方高地', map.cores[1]],
+  ['红方高地', map.courts[1]],
 ]
 
 function inhabitants(scene) {
@@ -27,11 +28,13 @@ function inhabitants(scene) {
     const unit = { id: actors.length, kind, type, team }
     actors.push({ actor: a, state: { unit, attack: 1, moving: false, hit: 0, dead: false } })
   }
-  for (const tower of map.towers) place('tower', 'tower', tower.team, tower)
+  for (const tower of map.towers) place('tower', tower.tier, tower.team, tower)
+  for (const tower of map.baseTowers) place('tower', 4, tower.team, tower)
+  for (const p of map.inhibitors) place('inhibitor', 0, p.team, p)
   map.cores.forEach((p, i) => place('core', 'core', i, p))
   for (const p of map.camps) {
     const yaw =
-      p.kind === 'dragon' ? Math.PI * 0.75 : p.kind === 'titan' ? -Math.PI * 0.25 : p.y < 60 ? -0.53 : 2.5
+      p.kind === 'dragon' ? Math.PI * 0.75 : p.kind === 'titan' ? -Math.PI * 0.25 : p.y < middle.y ? -0.53 : 2.5
     place('monster', p.kind, 2, p, yaw)
   }
   return {
@@ -63,13 +66,14 @@ export function openAtlas(modal) {
   const events = new AbortController()
   const on = (el, type, fn) => el.addEventListener(type, fn, { signal: events.signal })
   const edge = map.size + 16
+  const battleSpan = battleView.span(matchMedia('(pointer: coarse)').matches)
   const plan = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 400)
-  const play = new T.PerspectiveCamera(31, 1, 0.5, 1600)
+  const play = new T.PerspectiveCamera(battleView.fov, 1, 0.5, 1600)
   const ray = new T.Raycaster(),
     floor = new T.Plane(new T.Vector3(0, 1, 0), 0)
   const orbitTool = root.querySelector('[data-camera=orbit]')
   let yaw = 0,
-    pitch = 50,
+    pitch = battleView.pitch,
     orbit = false,
     camera = plan
   const center = { ...middle }
@@ -116,16 +120,24 @@ export function openAtlas(modal) {
     orbitTool.setAttribute('aria-pressed', on)
     if (on) angle(true)
   }
-  function resetView() {
+  function resetView(tilted) {
     setOrbit(false)
     yaw = 0
-    pitch = 50
+    pitch = battleView.pitch
+    angle(tilted)
+    goal = tilted ? battleSpan : edge
   }
   function region(i) {
-    resetView()
     Object.assign(target, areas[i][1])
-    angle(!!i)
-    goal = i ? 20.4 : edge
+    resetView(!!i)
+    const team = map.courts.indexOf(areas[i][1])
+    if (team >= 0) {
+      // The near edge of the perspective view covers less ground. Keep
+      // all three gates in frame, including the red team's lower stairs.
+      target.x += team ? -5 : 1
+      target.y += team ? 7.5 : -1
+      goal *= Math.max(2.38, 3.75 / Math.max(1, play.aspect))
+    }
     for (const b of root.querySelectorAll('[data-region]'))
       b.setAttribute('aria-pressed', +b.dataset.region === i)
   }
@@ -137,8 +149,8 @@ export function openAtlas(modal) {
     span += (goal - span) * alpha
     center.x += (target.x - center.x) * alpha
     center.y += (target.y - center.y) * alpha
-    const height = span / Math.min(1, play.aspect)
     if (camera === plan) {
+      const height = span / Math.min(1, play.aspect)
       const w = height * play.aspect
       plan.left = -w / 2
       plan.right = w / 2
@@ -147,6 +159,7 @@ export function openAtlas(modal) {
       plan.position.set(center.x, 145, center.y + 0.01)
       plan.updateProjectionMatrix()
     } else {
+      const height = battleView.height(span, play.aspect)
       const d = height / (2 * Math.tan((Math.PI * play.fov) / 360)),
         a = (Math.PI * pitch) / 180,
         radius = d * Math.cos(a)
@@ -189,10 +202,7 @@ export function openAtlas(modal) {
       if (data.camera === 'out') adjust(1.5)
       if (data.camera === 'tilt') {
         if (camera === play) region(0)
-        else {
-          angle(true)
-          goal = 20.4
-        }
+        else resetView(true)
       }
     })
     on(canvas, 'wheel', (e) => {
@@ -204,9 +214,7 @@ export function openAtlas(modal) {
       target.x = p.x
       target.y = p.z
       bound()
-      resetView()
-      angle(true)
-      goal = 20.4
+      resetView(true)
     })
     on(canvas, 'pointerdown', (e) => {
       canvas.setPointerCapture(e.pointerId)

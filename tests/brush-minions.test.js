@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
-import { brushAt } from '../shared/map.js'
+import { brushAt, map } from '../shared/map.js'
+
+const { x, y, r } = map.brush[12]
+const edge = r / Math.SQRT2
 
 // One step left crosses the river brush boundary without leaving melee range.
 function lane() {
@@ -9,8 +12,8 @@ function lane() {
   sim.spawnWave()
   const melee = (team) => sim.units.find((u) =>
     u.kind === 'minion' && u.lane === 1 && u.type === 'melee' && u.team === team)
-  const hero = Object.assign(sim.heroes[1], { x: 56.5, y: 55.3 })
-  const guard = Object.assign(melee(1), { x: 57.65, y: 55.3, _step: 4 })
+  const hero = Object.assign(sim.heroes[1], { x: x + edge + 0.1, y: y + edge })
+  const guard = Object.assign(melee(1), { x: hero.x + 1.15, y: hero.y, _step: 4 })
   function enter() {
     assert.equal(brushAt(hero.x, hero.y), -1)
     sim.input(hero.id, { attack: false, x: -1 })
@@ -27,6 +30,8 @@ test('a melee hit cannot keep its victim visible across a brush edge, and the mi
   const { sim, hero, guard, enter } = lane()
   sim.tick()
   assert.equal(guard.target, hero.id)
+  assert.equal(hero.hp, hero.maxHp)
+  for (let i = 0; i < 4; i++) sim.tick()
   assert.ok(hero.hp < hero.maxHp)
   const goal = guard._path[guard._step]
   const distance = () => Math.hypot(goal.x - guard.x, goal.y - guard.y)
@@ -39,9 +44,9 @@ test('a melee hit cannot keep its victim visible across a brush edge, and the mi
 
 function skirmish() {
   const scene = lane()
-  const { sim, guard, melee } = scene
-  const defender = Object.assign(sim.heroes[5], { x: 59.7, y: 55.3 })
-  const ally = Object.assign(melee(0), { x: 57.65, y: 56.5 })
+  const { sim, hero, guard, melee } = scene
+  const defender = Object.assign(sim.heroes[5], { x: hero.x + 3.2, y: hero.y })
+  const ally = Object.assign(melee(0), { x: guard.x, y: guard.y + 1.2 })
   sim.tick()
   assert.equal(guard.target, ally.id)
   return { ...scene, defender, ally }
@@ -51,7 +56,7 @@ for (const warded of [false, true]) {
   test('minion help aggro ends on sight loss and stays cleared after exiting ' +
     (warded ? 'a formerly warded brush' : 'an unwarded brush'), () => {
     const { sim, hero, guard, ally, defender, enter } = skirmish()
-    if (warded) sim.input(defender.id, { ward: { x: 55, y: 54 } })
+    if (warded) sim.input(defender.id, { ward: { x, y } })
     sim.input(hero.id, { attack: true, target: defender.id })
     for (let i = 0; i < 12 && defender.hp === defender.maxHp; i++) sim.tick()
     assert.ok(defender.hp < defender.maxHp)

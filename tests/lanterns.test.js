@@ -156,7 +156,7 @@ test('the same last-frame blink moves a shot origin but preserves a confirmed ra
 
 test('a minion killed with Q grants bonus gold and star dust in addition to its normal bounty', () => {
   const { sim, h, advance } = match()
-  const minion = sim.add({ team: 1, kind: 'minion', type: 'ranged', hp: 60,
+  const minion = sim.add({ team: 1, kind: 'minion', type: 'ranged', lane: 1, hp: 60,
     x: 64, y: 60, r: 0.4, range: 5.5, attackCd: 10, _path: [], _step: 0 })
   const gold = h.gold
   assert.ok(cast(sim, h, 0, 4, 0))
@@ -237,15 +237,16 @@ test('each upgrade costs 500 at base, no duplicate purchase or equipment slot', 
 test('global cast hides distant caster, reveals brush, adds 6 waves, central true damage and ally haste', () => {
   const { sim, h, ally, foe, advance } = match()
   h.upgrades.fill(true)
-  Object.assign(foe, { x: 55, y: 55, armor: 0.5 })
-  Object.assign(ally, { x: 58, y: 58 })
+  const { x, y } = map.brush[12]
+  Object.assign(foe, { x, y, armor: 0.5 })
+  Object.assign(ally, { x: x + 3, y: y + 3 })
   Object.assign(h, map.spawns[0])
   assert.equal(sim.visible(0, foe), false)
   const speed = ally.speed
   sim.input(h.id, { cast: { skill: 2, ground: { x: foe.x, y: foe.y } } })
   advance(1)
   const event = sim.snapshot(1).events.find(e => e.kind === 'cast')
-  assert.deepEqual([event.x, event.y], [55, 55])
+  assert.deepEqual([event.x, event.y], [x, y])
   const events = advance(5)
   assert.equal(sim.visible(0, foe), true)
   assert.equal(ally.speed, speed * 1.4)

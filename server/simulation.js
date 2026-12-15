@@ -1,18 +1,20 @@
-import { map, move, brushAt, pathfind } from '../shared/map.js'
-import { heroes, items, recommend, canLearn, salePrice, firstWaveAt, waveInterval, castBuffer, castTime, defaultSpells, skillFor, manaCost, upgradeCost, upgrades } from '../shared/data.js'
-import { canAttack, canTargetSpell, inside } from '../shared/aim.js'
+import { map, move, brushAt, blocked, clearLine, pathfind } from '../shared/map.js'
+import { heroes, items, recommend, canLearn, salePrice, firstWaveAt, castBuffer, castTime, defaultSpells, skillFor, manaCost, upgradeCost, upgrades, kegCapacity } from '../shared/data.js'
+import { canAttack, canTargetSpell, inside, structure } from '../shared/aim.js'
 import { learnKeg, tickArtisan, tickKegs } from './lanterns.js'
-import { waveStats, laneTroops } from './waves.js'
-import { brushReveal, visionRadius, ward, wardLocation } from '../shared/vision.js'
+import { waveAt, waveStats, laneTroops, minionInterval, updateSideSpeed, marchMinion } from './waves.js'
+import { brushReveal, farLocation, trinkets, visionRadius, ward, wardLocation } from '../shared/vision.js'
 import { cast, resolveTarget } from './abilities.js'
-import { initTide, resetTide, tickTide } from './tide.js'
+import { initTide, recastPending, resetTide, tickTide } from './tide.js'
+import { blockStarHit, resetStars, starPower, tickStars } from './stars.js'
 import { tickKicks } from './kick.js'
 import { advanceAttack, beginAttack, cancelAttack } from './attacks.js'
+import { troops, towerHit, ghosted, protectChampion, minionTarget, minionAttack, baseSiegeRadius } from './minions.js'
 import { think, decisionFrames } from './bots.js'
+import { maxLevel, xpFor, shareMinionXp, shareKillXp, shareMonsterXp } from './experience.js'
 
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
 const near = (a, b, r) => dist2(a, b) <= r * r
-const structure = (u) => u.kind === 'tower' || u.kind === 'core'
 const epic = (type) => type === 'dragon' || type === 'titan'
 const clamp = (n, limit) => Math.max(-limit, Math.min(limit, n))
 const remaining = (n, dt) => (n > dt + 1e-7 ? n - dt : 0)
@@ -20,9 +22,7 @@ const round = (n) => Math.round(n * 100) / 100
 // Both endpoints are sent to the client to the nearest 0.01 metre.
 const rangeTolerance = Math.SQRT2 / 100
 const freshInput = () => ({ x: 0, y: 0, attack: false, priority: 'hero', casts: new Map() })
-const maxLevel = 18
-const xpFor = (level) => (level === maxLevel ? 0 : 78 + 21 * level)
-const inFountain = (h) => near(h, map.spawns[h.team], 5.5)
+const inFountain = (h) => near(h, map.spawns[h.team], map.fountainRadius)
 const canShop = (h) => !h.hp || inFountain(h)
 
 function cancelPursuit(cmd) {
@@ -46,9 +46,10 @@ const learnOrder = [
   [0, 1, 3],
   [0, 1, 3],
   [0, 1, 3],
+  [0, 1, 3],
 ]
 const defaultPriority = [2, 0, 1, 3]
-const priorityOrder = [defaultPriority, [2, 0, 3, 1], defaultPriority, defaultPriority, [2, 1, 0, 3], defaultPriority, [2, 0, 3, 1]]
+const priorityOrder = [defaultPriority, [2, 0, 3, 1], defaultPriority, defaultPriority, [2, 1, 0, 3], defaultPriority, [2, 0, 3, 1], [2, 0, 3, 1]]
 
 function learn(h, index) {
   if (!canLearn(h, index)) return
@@ -69,10 +70,12 @@ function train(h) {
 // The first ten IDs stay bound to seats for the whole match, including during reconnects.
 function spawnPoint(id) {
   const team = Math.floor(id / 5)
-  const offset = (id % 5) - 2
+  // Spread both teams across the open side of their corner fountain.
+  const offset = [0, -1, 1, -2, 2][id % 5]
   const sign = team ? -1 : 1
   const p = map.spawns[team]
-  return { x: p.x + 2.35 * offset * sign, y: p.y - 1.3 * Math.abs(offset) * sign }
+  const side = 1.55 * offset, front = 0.7 * Math.abs(offset)
+  return { x: p.x + (side + front) * sign, y: p.y + (side - front) * sign }
 }
 
 function recalculate(h) {
@@ -93,42 +96,24 @@ function recalculate(h) {
   h.ap = stats('ap')
   h.spellblade = h.items.some((i) => items[i].spellblade)
   const atk = base + stats('atk')
-  h.atk = Math.round(atk * (h.buffs.dragon ? 1.1 : 1) * (h.buffs.red ? 1.1 : 1))
+  h.atk = Math.round(atk * (h.buffs.dragon ? 1.1 : 1) * (h.buffs.red ? 1.1 : 1)) + starPower(h)
   h.speed = (def.speed + stats('speed') + (h.buffs.blue ? 0.5 : 0)) * (1 + h._haste)
-  h._attackSpeed = stats('haste') + 0.012 * (h.level - 1)
+  const levels = h.level - 1
+  // Tide's growth starts at 72% of a full increment and catches up at 18.
+  const growth = h.type === 6 ? 0.03 * levels * (0.7025 + 0.0175 * levels) : 0.012 * levels
+  h._attackSpeed = stats('haste') + growth
   h.interval = def.interval / (1 + h._attackSpeed + (h.flurry ? 0.4 : 0))
   h.cdr = Math.min(0.4, stats('cdr') + (h.buffs.blue ? 0.15 : 0))
   h.armor = stats('armor')
   h.lifesteal = stats('lifesteal')
 }
 
-function award(h, gold, xp) {
-  h.gold += gold
-  if (h.level === maxLevel) return
-  h.xp += xp
-  while (h.level < maxLevel && h.xp >= h.nextXp) {
-    h.xp -= h.nextXp
-    h.nextXp = xpFor(++h.level)
-    if (h.level === maxLevel) h.xp = 0
-    h.points++
-    train(h)
-    recalculate(h)
-  }
-}
-
 const camps = {
-  small: { hp: 580, atk: 45, r: 0.7, spawn: 0, respawn: 45, gold: 62, xp: 80 },
-  red: { hp: 1120, atk: 68, r: 1.1, spawn: 0, respawn: 65, gold: 100, xp: 128 },
-  blue: { hp: 1120, atk: 68, r: 1.1, spawn: 0, respawn: 65, gold: 100, xp: 128 },
-  dragon: { hp: 3900, atk: 155, r: 2, spawn: 75, respawn: 100, gold: 92, xp: 105 },
-  titan: { hp: 5800, atk: 210, r: 2, spawn: 140, respawn: 135, gold: 120, xp: 140 },
-}
-
-const troops = {
-  melee: { interval: 0.8, range: 1.1, r: 0.4, gold: 48, xp: 36 },
-  ranged: { interval: 1.5, range: 5.5, r: 0.4, gold: 42, xp: 33 },
-  cannon: { interval: 1, range: 3, r: 0.5, gold: 75, xp: 58 },
-  super: { interval: 1 / 0.85, range: 1.7, r: 0.64, gold: 75, xp: 58 },
+  small: { hp: 580, atk: 45, r: 0.7, spawn: 0, respawn: 45, gold: 62 },
+  red: { hp: 1120, atk: 68, r: 1.1, spawn: 0, respawn: 65, gold: 100 },
+  blue: { hp: 1120, atk: 68, r: 1.1, spawn: 0, respawn: 65, gold: 100 },
+  dragon: { hp: 3900, atk: 155, r: 2, spawn: 75, respawn: 100, gold: 92 },
+  titan: { hp: 5800, atk: 210, r: 2, spawn: 140, respawn: 135, gold: 120 },
 }
 
 export class Simulation {
@@ -162,11 +147,12 @@ export class Simulation {
         type,
         name,
         bot,
+        dummy: seat.dummy,
         lane,
         difficulty,
         spells,
-        auto: bot,
-        autoLearn: bot,
+        auto: bot && !seat.dummy,
+        autoLearn: bot && !seat.dummy,
         _humanAuto: false,
         _humanLearn: false,
         _input: freshInput(),
@@ -187,8 +173,11 @@ export class Simulation {
         cs: 0,
         items: [],
         cd: [0, 0, 0, 0, 0, 0],
+        trinket: 'ward',
         ward: null,
         wardCd: 0,
+        sweep: 0,
+        far: null,
         ranks: [0, 0, 0, 0],
         points: 1,
         recall: 0,
@@ -207,38 +196,43 @@ export class Simulation {
         charges: 0, recharge: 0, burnCd: 0, silver: 0, upgrades: upgrades.map(() => false),
       })
       if (type === 6) initTide(h)
+      if (type === 7) resetStars(h)
       recalculate(h)
       train(h)
       this.heroes.push(h)
     }
-    const towers = map.towers.map((t) =>
+    this.dummies = this.heroes.filter(h => h.dummy)
+    const guards = map.baseTowers.map(p => ({ ...p, tier: 4, lane: null }))
+    const towers = [...map.towers, ...guards].map((t) =>
       this.add({
         ...t,
         kind: 'tower',
         type: t.tier,
         r: 1.4,
         range: 8.5,
-        hp: 3000 + 1800 * t.tier,
-        atk: 160 + 38 * t.tier,
+        // The high-ground tower and its inhibitor share the former 8400 HP.
+        hp: [4800, 6600, 5600, 4000][t.tier - 1],
+        atk: 160 + 38 * Math.min(t.tier, 3),
         interval: 0.95,
         locked: true,
       }),
     )
+    this.inhibitors = map.inhibitors.map(p => this.add({
+      ...p, kind: 'inhibitor', type: 0, r: 1.4, range: 0, hp: 2800, locked: true,
+    }))
     this.cores = map.cores.map((p, team) =>
       this.add({
         ...p,
         team,
         kind: 'core',
         type: 0,
-        r: 2.4,
-        range: 9.5,
+        r: 3.1,
+        range: 0,
         hp: 8900,
-        atk: 330,
-        interval: 0.9,
         locked: true,
       }),
     )
-    this.structures = [...towers, ...this.cores]
+    this.structures = [...towers, ...this.inhibitors, ...this.cores]
     for (const p of map.camps) {
       const delay = camps[p.kind].spawn
       if (delay) this.after(delay, () => this.spawnMonster(p))
@@ -272,12 +266,14 @@ export class Simulation {
     const type = home.kind
     const def = camps[type]
     const factor = 1 + Math.min(this.time / 490, 1.5)
+    const level = this.heroes.length ? Math.round(this.heroes.reduce((sum, h) => sum + h.level, 0) / this.heroes.length) : 1
     this.add({
       x: home.x,
       y: home.y,
       home,
       kind: 'monster',
       team: 2,
+      level,
       type,
       angle: type === 'dragon' ? -Math.PI / 4 : (3 * Math.PI) / 4,
       hp: Math.round(def.hp * factor),
@@ -291,33 +287,39 @@ export class Simulation {
   }
 
   spawnWave() {
-    this.wave++
-    this.nextWave += waveInterval
-    const stats = waveStats(this.wave)
+    const wave = ++this.wave
+    this.nextWave = waveAt(wave + 1)
+    const stats = waveStats(wave)
     for (let team = 0; team < 2; team++) {
-      const titan = this.heroes.some((h) => h.team === team && h.buffs.titan)
-      // The high-ground tower is this map's final lane objective.
-      const breached = new Set(this.structures
-        .filter((s) => s.team !== team && s.tier === 3 && !s.hp)
+      const allies = this.heroes.filter((h) => h.team === team)
+      const spawnDistance = this.cores[team].r + 0.8
+      const titan = allies.some((h) => h.buffs.titan)
+      const level = Math.floor(allies.reduce((sum, h) => sum + h.level, 0) / allies.length) || 1
+      const breached = new Set(this.inhibitors
+        .filter((s) => s.team !== team && !s.hp)
         .map((s) => s.lane))
       for (let lane = 0; lane < 3; lane++) {
-        const path = team ? map.lanes[lane].slice().reverse() : map.lanes[lane]
-        const types = laneTroops(stats.hasCannon, breached, lane)
+        const path = team ? map.wavePaths[lane].slice().reverse() : map.wavePaths[lane]
+        const types = laneTroops(stats, breached, lane)
         const angle = Math.atan2(path[1].y - path[0].y, path[1].x - path[0].x)
-        // Leave a gap between hitboxes, even for two adjacent super minions.
-        let offset = 10.5
-        for (const type of types) {
+        let ahead
+        const spawn = (slot) => {
+          const type = types[slot]
           const def = troops[type]
-          offset -= def.r
-          this.add({
+          const u = this.add({
             kind: 'minion',
             type,
             team,
             lane,
+            level,
+            _wave: wave,
+            _slot: slot,
+            _ahead: ahead,
+            _spawnedAt: this.time,
             _path: path,
             _step: 1,
-            x: path[0].x + offset * Math.cos(angle),
-            y: path[0].y + offset * Math.sin(angle),
+            x: path[0].x + spawnDistance * Math.cos(angle),
+            y: path[0].y + spawnDistance * Math.sin(angle),
             angle,
             hp: stats[type].hp,
             atk: stats[type].atk * (titan ? 1.3 : 1),
@@ -325,9 +327,14 @@ export class Simulation {
             r: def.r,
             range: def.range,
             speed: stats.speed,
+            _baseSpeed: stats.speed,
+            _sideBonus: lane === 1 ? 0 : stats.sideBonus,
           })
-          offset -= def.r + 0.1
+          ahead = u.id
         }
+        spawn(0)
+        // Schedule from the wave start, so tick rounding never accumulates.
+        for (let i = 1; i < types.length; i++) this.after(i * minionInterval, () => spawn(i))
       }
     }
   }
@@ -346,9 +353,45 @@ export class Simulation {
     delete h._brain
   }
 
+  canPlaceDummy(h) {
+    return !h.bot && this.dummies.length > 0 && this.dummies[0].team !== h.team
+  }
+
+  // No refill control in real matches or rooms with ordinary bots.
+  canRefill(h) {
+    if (!this.canPlaceDummy(h) || this.heroes.length !== this.dummies.length + 1) return
+    return h.hp > 0 && !h.airborne && !h._windup && !h._dash && !h.untargetable
+  }
+
   input(id, data) {
     const h = this.byId.get(id)
     if (this.winner !== null || h?.kind !== 'hero' || !data) return
+    if (data.refill === true && this.canRefill(h)) {
+      while (h.level < trinkets.far.level) this.gainXp(h, h.nextXp - h.xp)
+      if (h.type === 6) resetTide(h)
+      if (h.type === 7) resetStars(h)
+      if (h.type === 5 && h.ranks[1]) {
+        h.charges = kegCapacity(h.ranks[1])
+        h.recharge = h.burnCd = 0
+      }
+      recalculate(h)
+      h._input.casts.clear()
+      h.cd.fill(0)
+      h.wardCd = 0
+      h.hp = h.maxHp
+      h.mana = h.maxMana
+      return
+    }
+    if (data.dummy && this.canPlaceDummy(h)) {
+      const { x, y } = data.dummy
+      if (Number.isFinite(x) && Number.isFinite(y) && !blocked(x, y)) {
+        const dummy = this.dummies.shift()
+        this.dummies.push(dummy)
+        // A fresh placement takes precedence over a kick that is still in flight.
+        this.kicks = this.kicks.filter(k => k.target !== dummy)
+        Object.assign(dummy, { x, y, airborne: 0 })
+      }
+    }
     if (typeof data.auto === 'boolean' && !h.bot) h.auto = h._humanAuto = data.auto
     if (typeof data.autoLearn === 'boolean' && !h.bot) {
       h.autoLearn = h._humanLearn = data.autoLearn
@@ -364,12 +407,21 @@ export class Simulation {
     const cmd = h._input
     if (Number.isInteger(data.buy) && items[data.buy]) cmd.buy = data.buy
     if (Number.isInteger(data.sell) && items[data.sell]) cmd.sell = data.sell
+    const next = data.trinket
+    if (typeof next === 'string' && next !== h.trinket && Object.hasOwn(trinkets, next) &&
+        h.level >= trinkets[next].level && canShop(h)) {
+      h.wardCd = h.wardCd / trinkets[h.trinket].cooldown * trinkets[next].cooldown
+      h.trinket = next
+      // A queued aim belongs to the old item. Already deployed wards live on.
+      cmd.ward = null
+    }
     if (!h.hp) return
     if (data.stop === true || data.recall === true) {
       cancelAttack(h)
       Object.assign(cmd, freshInput(), {
         recall: data.recall === true,
         tapUntil: 0,
+        moveTo: null,
         ward: null,
         target: null,
       })
@@ -377,7 +429,12 @@ export class Simulation {
       return
     }
     if (Number.isFinite(data.x) || Number.isFinite(data.y) || typeof data.attack === 'boolean' ||
-        Number.isInteger(data.target) || data.target === null) cancelPursuit(cmd)
+        Number.isInteger(data.target) || data.target === null) {
+      cancelPursuit(cmd)
+      const point = data.moveTo
+      cmd.moveTo = data.attack === false && Number.isFinite(point?.x) && Number.isFinite(point?.y)
+        ? { x: clamp(point.x, map.size), y: clamp(point.y, map.size) } : null
+    }
     for (const axis of ['x', 'y']) {
       if (Number.isFinite(data[axis])) cmd[axis] = clamp(data[axis], 1)
     }
@@ -398,9 +455,10 @@ export class Simulation {
     if (data.attack === false) cmd.target = null
     if (hasPriority) cmd.priority = data.priority
     const point = data.ward
-    if (!h.wardCd && !h.airborne && Number.isFinite(point?.x) && Number.isFinite(point?.y)) {
+    if (!h.wardCd && !h.airborne && !h.stun && !h.untargetable &&
+        Number.isFinite(point?.x) && Number.isFinite(point?.y)) {
       cancelPursuit(cmd)
-      cmd.ward = { x: point.x, y: point.y }
+      cmd.ward = { x: clamp(point.x, map.size * 2), y: clamp(point.y, map.size * 2) }
     }
     const s = data.cast
     const aim = s?.ground ?? s
@@ -411,18 +469,20 @@ export class Simulation {
       s.skill < h.cd.length &&
       !h.airborne &&
       (!h.stun || skillFor(h, s.skill).dispel) &&
-      h.cd[s.skill] <= castBuffer + 1e-7 &&
       Number.isFinite(aim.x) &&
       Number.isFinite(aim.y)
     ) {
+      const def = skillFor(h, s.skill)
+      const early = h.type === 6 && !h.bot && recastPending(h, s.skill, this.time)
+      if (!early && (h.cd[s.skill] > castBuffer + 1e-7 || (s.second && !def.second))) return
       // At most one entry per skill. A second press updates aim without changing order.
       const limit = s.ground ? map.size * 2 : map.size
       const order = { x: clamp(aim.x, limit), y: clamp(aim.y, limit), ground: !!s.ground }
-      const def = skillFor(h, s.skill)
-      order.second = !!def.second
+      order.second = early || !!def.second
+      if (early) order.hitBy = this.time + castBuffer
       if (def.target && !h.bot) {
         const point = order.ground ? order : order.x || order.y ? { x: h.x + order.x, y: h.y + order.y } : null
-        const pending = cmd.ward && { id: h.id, ...wardLocation(h, cmd.ward) }
+        const pending = cmd.ward && h.trinket === 'ward' ? { id: h.id, ...wardLocation(h, cmd.ward) } : null
         const unit = resolveTarget(this, h, def, s.target, point, pending)
         if (!canTargetSpell(h, def, unit) || !this.visible(h.team, unit)) return
         if ((s.skill < 4 && !h.ranks[s.skill]) || h.mana < manaCost(h, s.skill)) return
@@ -433,7 +493,7 @@ export class Simulation {
           // Do not take it over if the target just crossed the edge in transit.
           if (s.chase === false) return
           cancelAttack(h)
-          Object.assign(cmd, { x: 0, y: 0, attack: false, target: null, tapUntil: 0 })
+          Object.assign(cmd, { x: 0, y: 0, moveTo: null, attack: false, target: null, tapUntil: 0 })
         }
       }
       cancelPursuit(cmd)
@@ -445,8 +505,7 @@ export class Simulation {
     this.timers.push({ time: this.time + delay, callback })
   }
 
-  emit(kind, fields) {
-    const source = this.byId.get(fields.src)
+  emit(kind, fields, source = this.byId.get(fields.src)) {
     this.events.push({ id: ++this.eventId, kind, team: source?.team, type: source?.type, ...fields })
   }
 
@@ -456,11 +515,16 @@ export class Simulation {
     if (brush !== -1 && target.team !== 2 && target.team !== source.team) {
       this.reveals.push({ team: target.team, x, y, brush, until: this.time + brushReveal.duration })
     }
-    this.emit('attack', { src: source.id, target: target.id, x, y, tx: target.x, ty: target.y, flight })
+    this.emit('attack', { src: source.id, target: target.id, x, y, tx: target.x, ty: target.y, flight,
+      // Structures are public even when they outrange the victim's vision.
+      targetTeam: structure(source) ? target.team : undefined,
+      empowered: source.empower ? true : undefined })
   }
 
   reveal(team, { x, y }, radius, seconds) {
-    this.reveals.push({ team, x, y, radius, until: this.time + seconds })
+    const area = { team, x, y, radius, until: this.time + seconds }
+    this.reveals.push(area)
+    return area
   }
 
   inSight(team, p) {
@@ -493,7 +557,7 @@ export class Simulation {
   }
 
   slow(unit, fraction, duration) {
-    if (!unit.hp || structure(unit) || epic(unit.type)) return
+    if (!unit.hp || unit.untargetable || structure(unit) || epic(unit.type)) return
     unit._fixedSlow = Math.max(unit._slowTime ? unit._fixedSlow : 0, fraction)
     unit._slow = Math.max(unit._fixedSlow, unit.tideSlow || 0)
     unit._slowTime = Math.max(unit._slowTime, unit.buffs?.cleanse ? duration * 0.35 : duration)
@@ -507,7 +571,7 @@ export class Simulation {
   }
 
   stun(unit, duration) {
-    if (!unit.hp || structure(unit) || epic(unit.type)) return
+    if (!unit.hp || unit.untargetable || structure(unit) || epic(unit.type)) return
     unit.stun = Math.max(unit.stun, unit.buffs?.cleanse ? duration * 0.35 : duration)
     if (unit.kind === 'hero') {
       unit.recall = 0
@@ -530,7 +594,7 @@ export class Simulation {
   }
 
   damage(source, target, amount, trueDamage = false, penetration = 0) {
-    if (this.winner !== null || target.hp <= 0 || target.locked || target.kind === 'keg' || !(amount > 0)) return 0
+    if (this.winner !== null || target.hp <= 0 || target.locked || target.untargetable || target.kind === 'keg' || !(amount > 0)) return 0
     if (target.kind === 'hero') {
       target.recall = 0
       target._combat = this.time
@@ -539,7 +603,7 @@ export class Simulation {
         target._hitBy.delete(source.id)
         target._hitBy.set(source.id, this.time)
         for (const s of this.structures) {
-          if (s.team === target.team && s.hp && near(s, source, s.range + source.r)) {
+          if (s.kind === 'tower' && s.team === target.team && s.hp && !source.untargetable && near(s, source, s.range + source.r)) {
             s._focus = source.id
             s._focusUntil = this.time + 2.5
           }
@@ -549,12 +613,15 @@ export class Simulation {
       target._aggro = this.time + 5
       target.target = source.id
     }
-    if (!trueDamage) amount *= (source.buffs?.exhaust ? 0.65 : 1) * (1 - (target.armor || 0) * (1 - penetration))
+    const armor = (target.armor || 0) * (target.buffs?.fracture ? 0.6 : 1)
+    if (!trueDamage) amount *= (source.buffs?.exhaust ? 0.65 : 1) * (1 - armor * (1 - penetration))
     const strike = Math.max(1, Math.round(amount))
-    const absorbed = Math.min(target.shield, strike)
-    target.shield -= absorbed
-    const value = Math.min(target.hp, strike - absorbed)
-    target.hp -= value
+    const guard = target.field ? blockStarHit(target, strike) : 0
+    const absorbed = Math.min(guard + target.shield, strike)
+    target.shield -= absorbed - guard
+    // Keep reporting full hits on the practice target, including at one health.
+    const value = target.dummy ? strike - absorbed : Math.min(target.hp, strike - absorbed)
+    target.hp = target.dummy ? Math.max(1, target.hp - value) : target.hp - value
     const fields = {
       src: source.id,
       target: target.id,
@@ -564,22 +631,41 @@ export class Simulation {
       targetKind: target.kind,
       targetType: target.type,
     }
-    this.emit('damage', { ...fields, value, absorbed })
+    // A projectile can outlive its source in byId.
+    this.emit('damage', { ...fields, value, absorbed }, source)
     if (!target.hp) this.death(source, target, fields)
     return value
   }
 
+  gainXp(h, amount) {
+    if (h.dummy || h.level === maxLevel) return
+    h.xp += amount
+    // Keep fractional shares until payout. Ignore only floating point drift.
+    while (h.level < maxLevel && h.xp + 1e-7 >= h.nextXp) {
+      h.xp = Math.max(0, h.xp - h.nextXp)
+      h.nextXp = xpFor(++h.level)
+      if (h.level === maxLevel) h.xp = 0
+      h.points++
+      train(h)
+      recalculate(h)
+    }
+  }
+
   death(source, target, fields) {
     const farm = target.kind === 'monster' ? camps[target.type] : troops[target.type]
-    this.emit('death', { ...fields, gold: source.kind === 'hero' ? farm?.gold : undefined })
+    this.emit('death', { ...fields, gold: source.kind === 'hero' ? farm?.gold : undefined }, source)
     if (target.kind === 'hero') {
       cancelAttack(target)
       target._castLock = 0
+      target.sweep = 0
       target._windup = null
       if (target.type === 6) resetTide(target)
+      if (target.type === 7) resetStars(target)
+      delete target.buffs.fracture
       target._bladeUntil = 0
       target._life++
       target.d++
+      target._diedAt = this.time
       target.respawn = Math.min(31, 5 + target.level + Math.floor(this.time / 44))
       if (target._landingAt > this.time) target.respawn += target._landingAt - this.time
       target._input = freshInput()
@@ -610,15 +696,16 @@ export class Simulation {
         // Closing a level gap and ending a streak pay higher rewards.
         const gap = clamp(killer.level - target.level, 4)
         gold = 145 + bounty - gap * 23
-        award(killer, gold, 74 - gap * 15)
+        killer.gold += gold
         for (const [id] of attackers.slice(1)) {
           const assistant = this.byId.get(id)
           assistant.a++
-          award(assistant, 65 - gap * 10, 40 - gap * 7)
+          assistant.gold += 65 - gap * 10
         }
       }
       target._hitBy.clear()
       const credited = killer ?? source
+      shareKillXp(this, credited.team, target, attackers)
       const allies = this.heroes.filter((h) => h.team === target.team)
       this.emit('kill', {
         ...fields,
@@ -630,17 +717,20 @@ export class Simulation {
         ace: allies.length > 1 && allies.every((h) => !h.hp),
         bounty,
         gold,
-      })
+      }, credited)
       return
     }
     if (structure(target)) {
       this.emit('tower', fields)
-      for (const h of this.heroes) if (h.team === source.team) award(h, 72, 65)
+      if (target.kind !== 'inhibitor') {
+        for (const h of this.heroes) if (h.team === source.team) h.gold += 72
+      }
       if (target.kind === 'core') this.winner = source.team
       return
     }
     if (target.kind === 'monster') {
-      const { gold, xp, respawn } = camps[target.type]
+      const { gold, respawn } = camps[target.type]
+      shareMonsterXp(this, source, target)
       if (source.kind === 'hero') source.cs++
       const isBoss = epic(target.type)
       if (isBoss) {
@@ -650,21 +740,22 @@ export class Simulation {
       for (const h of this.heroes) {
         if (h.team !== source.team) continue
         if (isBoss || h === source) {
-          award(h, gold, xp)
+          h.gold += gold
           if (target.type !== 'small') h.buffs[target.type] = isBoss ? 90 : 65
           recalculate(h)
-        } else if (h.hp && near(h, target, 10)) award(h, 20, 32)
+        } else if (h.hp && near(h, target, 10)) h.gold += 20
       }
       this.after(respawn, () => this.spawnMonster(target.home))
       return
     }
+    shareMinionXp(this, source, target)
     const def = troops[target.type]
     for (const h of this.heroes) {
-      if (h.team !== source.team || !h.hp) continue
+      if (h.team !== source.team) continue
       if (h === source) {
         h.cs++
-        award(h, def.gold, def.xp)
-      } else if (near(h, target, 14)) award(h, 5, def.xp)
+        h.gold += def.gold
+      } else if (h.hp && near(h, target, 14)) h.gold += 5
     }
   }
 
@@ -674,19 +765,26 @@ export class Simulation {
     u.angle = Math.atan2(target.y - u.y, target.x - u.x)
     u.attackCd = u.interval
     u._faceUntil = this.time + 0.25
-    this.emitAttack(u, target)
-    let amount = u.atk
-    if (structure(u)) {
+    if (u.kind === 'tower') {
+      // Keep the bolt's original travel time rounded to three 50 ms steps.
+      const flight = 0.15
+      this.emitAttack(u, target, flight)
+      const life = target._life
+      let amount = u.atk
       u._ramp = u._last === target.id ? Math.min(4, u._ramp + 1) : 0
       u._last = target.id
       if (target.kind === 'hero') amount *= (1 + 0.25 * u._ramp) * (1 + Math.min(0.45, this.time / 800))
-    } else if (u.kind === 'minion') {
-      if (structure(target) || target.kind === 'hero') amount *= 0.5
+      if (target.kind === 'minion') amount = towerHit(u, target)
+      this.after(flight, () => {
+        if (target._life === life) this.damage(u, target, amount)
+      })
+      return
     }
-    this.damage(u, target, amount)
+    this.emitAttack(u, target)
+    this.damage(u, target, u.atk)
     if (u.kind === 'monster' && epic(u.type)) {
       for (const h of this.heroes) {
-        if (h !== target && h.hp && near(h, target, 3.2)) this.damage(u, h, amount * 0.5)
+        if (h !== target && h.hp && near(h, target, 3.2)) this.damage(u, h, u.atk * 0.5)
       }
     }
   }
@@ -698,10 +796,12 @@ export class Simulation {
     u.y = p.y
   }
 
-  approach(u, goal, dt) {
+  approach(u, goal, dt, stopAt = 0) {
     const dx = goal.x - u.x,
       dy = goal.y - u.y
-    const step = Math.min(1, (u.speed * (1 - u._slow) * dt) / (Math.hypot(dx, dy) || 1))
+    const distance = Math.hypot(dx, dy)
+    if (distance <= stopAt + 1e-7) return
+    const step = Math.min(distance - stopAt, u.speed * (1 - u._slow) * dt) / distance
     this.walk(u, dx * step, dy * step)
   }
 
@@ -725,15 +825,16 @@ export class Simulation {
   }
 
   heroTarget(h, priority, chase) {
+    const range = h.range + rangeTolerance
     let best = null,
       score = Infinity
     for (const u of this.units) {
-      if (u.team === h.team || !u.hp || u.locked || u.kind === 'keg') continue
+      if (u.team === h.team || !u.hp || u.locked || u.untargetable || u.kind === 'keg') continue
       const distance = Math.sqrt(dist2(h, u)) - u.r
-      if (distance > h.range + (chase ? 3.5 : 0) || !this.visible(h.team, u)) continue
+      if (distance > range + (chase ? 3.5 : 0) || !this.visible(h.team, u)) continue
       const group = structure(u) ? 'tower' : u.kind === 'hero' ? 'hero' : 'minion'
       const rank = group === priority ? 0 : group === 'hero' ? 1 : group === 'minion' ? 2 : 3
-      const value = (distance > h.range ? 100 : 0) + rank * 10 + u.hp / u.maxHp + distance * 0.045
+      const value = (distance > range ? 100 : 0) + rank * 10 + u.hp / u.maxHp + distance * 0.045
       if (value < score) {
         score = value
         best = u
@@ -760,6 +861,8 @@ export class Simulation {
     if (h.type === 5) tickArtisan(h, dt)
     h._castLock = remaining(h._castLock, dt)
     h.wardCd = remaining(h.wardCd, dt)
+    h.sweep = remaining(h.sweep, dt)
+    if (h.far && h.far.until <= this.time + 1e-7) h.far = null
     const cmd = h._input
     if (cmd.sell !== undefined) {
       this.sell(h, cmd.sell)
@@ -788,7 +891,7 @@ export class Simulation {
     }
     const fountain = inFountain(h) && !heroes[h.type].energy
     h.mana = Math.min(h.maxMana, h.mana + (fountain ? h.maxMana * 0.35 : h.manaRegen) * dt)
-    if (h.airborne) {
+    if (h.dummy || h.airborne || h.untargetable) {
       cmd.recall = false
       return
     }
@@ -798,13 +901,16 @@ export class Simulation {
     cmd.recall = false
     cmd.ward = null
     if (location && !h.wardCd && !h.stun) {
-      h.ward = { id: h.id, ...wardLocation(h, location), remaining: ward.duration }
-      h.wardCd = ward.cooldown
+      const item = trinkets[h.trinket]
+      if (h.trinket === 'ward') h.ward = { id: h.id, ...wardLocation(h, location), remaining: item.duration }
+      if (h.trinket === 'sweep') h.sweep = item.duration
+      if (h.trinket === 'far') h.far = this.reveal(h.team, farLocation(h, location), item.radius, item.duration)
+      h.wardCd = item.cooldown
     }
     // A chase carries movement and a target in one order. Drop both before
     // walking so stale packets cannot carry the attacker into hidden brush.
     const chosen = cmd.target != null ? this.byId.get(cmd.target) : null
-    if (cmd.target != null && (!chosen || !canAttack(h, chosen) || !this.visible(h.team, chosen))) {
+    if (cmd.target != null && (!chosen || chosen.locked || !canAttack(h, chosen) || !this.visible(h.team, chosen))) {
       cmd.target = null
       cmd.attack = false
       cmd.x = cmd.y = 0
@@ -832,25 +938,42 @@ export class Simulation {
       }
       return
     }
-    const ready = !h.attackCd && chosen?.hp && !chosen.locked && near(h, chosen, h.range + chosen.r + rangeTolerance)
+    // Plant before a windup or dash. An old move must not turn a close
+    // skillshot or put an already confirmed unit lock outside cast range.
+    const castFirst = moving && casts.size && [...casts].some(([slot, aim]) => {
+      const def = skillFor(h, slot)
+      return aim.target != null || def.windup || def.dashSpeed
+    })
+    if (castFirst && this.castOrders(h, dt, aimTarget)) return
+    const chase = !h.bot && cmd.target != null && attacking
+    const inRange = cmd.target != null && inside(chosen, h, h.range + rangeTolerance)
+    // A joystick retreat can cross the range boundary in this very step.
+    const tap = moving && attacking && cmd.target == null && !h.attackCd && !h._castLock &&
+      this.heroTarget(h, priority, false)
     // Cast recovery reserves the next attack, never a ground move. A movement
     // order can already turn the hero while the released effect travels.
-    if (moving && !h._swing && !ready && !h._dash && !h.root && !h._windup) {
-      const distance = (dt * h.speed * (1 - h._slow)) / Math.max(1, Math.hypot(x, y))
-      this.walk(h, x * distance, y * distance)
+    if (moving && !h._swing && !tap && !(inRange && (chase || !h.attackCd)) && !h._dash && !h.root && !h._windup) {
+      // Follow live positions on open ground. Leave detours to the route
+      // supplied by the client, and never walk through a target on cooldown.
+      if (chase && clearLine(h, chosen, h.r)) this.approach(h, chosen, dt, h.range + chosen.r)
+      else if (cmd.moveTo) this.approach(h, cmd.moveTo, dt)
+      else {
+        const distance = (dt * h.speed * (1 - h._slow)) / Math.max(1, Math.hypot(x, y))
+        this.walk(h, x * distance, y * distance)
+      }
     }
-    if (this.castOrders(h, dt, aimTarget)) return
+    if (!castFirst && this.castOrders(h, dt, aimTarget)) return
     if (h._castLock || h._dash || h._windup) return
     if (h._swing && advanceAttack(this, h)) return
     if (!attacking) return
     if (!h.attackCd) cmd.tapUntil = 0
     if (cmd.target != null) {
-      if (!chosen.locked && near(h, chosen, h.range + chosen.r + rangeTolerance)) beginAttack(this, h, chosen)
+      if (inside(chosen, h, h.range + rangeTolerance)) beginAttack(this, h, chosen)
       return
     }
-    const target = this.heroTarget(h, priority, !moving)
+    const target = tap || this.heroTarget(h, priority, !moving)
     if (!target) return
-    if (near(h, target, h.range + target.r)) beginAttack(this, h, target)
+    if (inside(target, h, h.range + rangeTolerance)) beginAttack(this, h, target)
     else if (!h.root) this.approach(h, target, dt)
   }
 
@@ -858,30 +981,38 @@ export class Simulation {
     const { casts } = h._input
     for (const [skill, aim] of casts) {
       const def = skillFor(h, skill)
+      if (aim.hitBy != null) {
+        // The key must be within the buffer of the actual hit. Once the hit
+        // opens the recast it follows the normal cooldown and cast locks.
+        if (this.time > aim.hitBy + 1e-7) {
+          casts.delete(skill)
+          continue
+        }
+        if (recastPending(h, skill, this.time)) continue
+        delete aim.hitBy
+      }
       if (aim.second !== !!def.second) {
+        casts.delete(skill)
+        continue
+      }
+      // Losing sight cancels the original lock even partway through a dash,
+      // before another hero ability is allowed to start.
+      const unit = aim.target != null && resolveTarget(this, h, def, aim.target)
+      if (aim.target != null && (!canTargetSpell(h, def, unit) || !this.visible(h.team, unit) || h.mana < manaCost(h, skill))) {
         casts.delete(skill)
         continue
       }
       if (skill < 4 && (h._castLock || h._windup)) continue
       if (h._dash && skill < 4 && !def.second && def.target !== 'ally') continue
-      // Check the original unit even during cooldown buffering. Losing sight
-      // ends this order permanently, without walking to its last known point.
-      if (aim.target != null) {
-        const unit = resolveTarget(this, h, def, aim.target)
-        if (!canTargetSpell(h, def, unit) || !this.visible(h.team, unit) || h.mana < manaCost(h, skill)) {
+      if (aim.chase && !inside(unit, h, def.range)) {
+        if (h.root || h._dash || h._windup) continue
+        const step = pathfind(h, unit, h.r)[0]
+        if (!step) {
           casts.delete(skill)
           continue
         }
-        if (aim.chase && !inside(unit, h, def.range)) {
-          if (h.root || h._dash || h._windup) continue
-          const step = pathfind(h, unit, h.r)[0]
-          if (!step) {
-            casts.delete(skill)
-            continue
-          }
-          this.approach(h, step, dt)
-          if (!inside(unit, h, def.range)) return true
-        }
+        this.approach(h, step, dt)
+        if (!inside(unit, h, def.range)) return true
       }
       if (h.cd[skill] > 0) continue
       casts.delete(skill)
@@ -904,6 +1035,7 @@ export class Simulation {
 
   updateMonster(u, dt) {
     let target = this.byId.get(u.target)
+    if (target?.untargetable) return
     if (!target?.hp || !near(u.home, target, 12) || !near(u, u.home, 8.5) || u._aggro <= this.time) {
       u.target = null
       u.hp = Math.min(u.maxHp, u.hp + Math.ceil(dt * 0.17 * u.maxHp))
@@ -915,22 +1047,33 @@ export class Simulation {
   }
 
   updateTower(s) {
-    // A minion escort and a clear preceding tier are both required to siege.
-    const blocked =
-      s.kind === 'core'
-        ? !this.structures.some((t) => t.team === s.team && t.tier === 3 && !t.hp)
-        : this.structures.some((t) => t.team === s.team && t.hp && t.lane === s.lane && t.tier < s.tier)
+    // Inhibitors and cores require an escort after their defenders fall, but never fire.
+    if (s.kind !== 'tower') {
+      const blocked = s.kind === 'core'
+        ? this.structures.some(t => t.team === s.team && t.tier === 4 && t.hp)
+        : this.structures.some(t => t.team === s.team && t.tier === 3 && t.lane === s.lane && t.hp)
+      s.locked = blocked || !this.units.some(u =>
+        u.kind === 'minion' && u.team !== s.team && u.hp && near(s, u, baseSiegeRadius))
+      return
+    }
+    // Breaching any lane exposes both guards. Each tower still needs a local escort.
+    const blocked = s.tier === 4
+      ? !this.inhibitors.some(t => t.team === s.team && !t.hp)
+      : this.structures.some(t => t.team === s.team && t.kind === 'tower' && t.hp && t.lane === s.lane && t.tier < s.tier)
     const focus = this.time < s._focusUntil ? s._focus : null
+    const escortRange = s.tier === 4 ? baseSiegeRadius : s.range + 2
     let best = null,
       score = Infinity,
       wave = false
     for (const u of this.units) {
-      if (!u.hp || u.team !== 1 - s.team || structure(u) || u.kind === 'keg') continue
+      if (!u.hp || u.dummy || u.untargetable || u.team !== 1 - s.team || structure(u) || u.kind === 'keg') continue
       const d = dist2(s, u)
-      if (u.kind === 'minion' && d <= (s.range + 2) ** 2) wave = true
+      if (u.kind === 'minion' && d <= escortRange ** 2) wave = true
       if (d > (s.range + u.r) ** 2) continue
-      const rank = u.id === focus ? -1 : u.kind === 'minion' ? 0 : 1
-      const value = rank * 200 + (u.id === s.target ? -100 : 0) + d
+      // Keep shooting the same soldier. Choose siege units first on the next lock.
+      const rank = u.id === focus ? -2 : u.kind === 'hero' ? (u.id === s.target ? 3 : 4)
+        : u.id === s.target ? -1 : troops[u.type].towerRank
+      const value = rank * 200 + d
       if (value < score) {
         score = value
         best = u
@@ -944,70 +1087,53 @@ export class Simulation {
     }
   }
 
-  // Only a basic hit on a champion calls nearby lane minions off their wave.
-  // A projectile may land after its owner has already disappeared.
   callForHelp(ally, attacker) {
-    if (!this.visible(ally.team, attacker)) return
-    for (const u of this.units) {
-      if (u.kind !== 'minion' || u.team !== ally.team || !u.hp || !near(u, ally, 8)) continue
-      if (!near(u, attacker, 7.2 + attacker.r)) continue
-      const current = this.byId.get(u.target)
-      if (current && structure(current)) continue
-      u._focus = attacker.id
-      u._focusUntil = this.time + 2
-    }
+    protectChampion(this, ally, attacker)
   }
 
   updateMinion(u, dt) {
-    const focus = this.time < u._focusUntil ? u._focus : null
-    let best = null,
-      score = Infinity
-    for (const v of this.units) {
-      if (v.team !== 1 - u.team || !v.hp || v.locked || v.kind === 'keg') continue
-      const d = dist2(u, v)
-      if (d > (7.2 + v.r) ** 2 || !this.visible(u.team, v)) continue
-      if (v.id === focus) {
-        best = v
-        break
-      }
-      const rank = v.kind === 'minion' ? 0 : structure(v) ? 1 : 2
-      const value = d + rank * 42 - (v.id === u.target ? 9 : 0)
-      if (value < score) {
-        score = value
-        best = v
-      }
+    const target = minionTarget(this, u)
+    const changed = u.target !== (target?.id ?? null)
+    if (changed) {
+      u.target = target?.id ?? null
+      u._chaseUntil = this.time + 4
     }
-    // A stun pauses actions, not loss of sight or the call-for-help timer.
-    u.target = best?.id ?? null
-    if (u.target !== focus) u._focus = null
-    if (u.stun) return
-    if (best) {
-      if (near(u, best, u.range + best.r)) this.attack(u, best)
-      else this.approach(u, best, dt)
-      return
+    const disabled = u.stun || u.airborne
+    const inRange = target && inside(target, u, u.range + (u._releaseAt && !changed ? 0.4 : 0))
+    if (u._releaseAt && (changed || disabled || !inRange)) {
+      u._releaseAt = 0
+      u.attackCd = 0
     }
-    const path = u._path
-    if (u._step < path.length - 1 && near(u, path[u._step], 2.5)) u._step++
-    this.approach(u, path[u._step], dt)
+    if (disabled) return
+    if (inRange) minionAttack(this, u, target)
+    else if (target) this.approach(u, target, dt)
+    else marchMinion(this, u, dt)
   }
 
-  // Gently separate clustered allies and slide mobile units off raised building
-  // bases. The slight tangent avoids a dead stop on a centre-line approach.
+  // Deflect the line around obstacles without stopping every soldier behind one.
   separate(u) {
     let dx = 0,
       dy = 0
     for (const other of this.units) {
-      if (!other.hp || other === u || other.airborne || other._dash || (!structure(other) && other.kind !== u.kind)) continue
+      if (!other.hp || other === u || other.airborne || other.untargetable || other._dash) continue
       const building = structure(other)
-      if (!building && (u.buffs?.ghost || other.buffs?.ghost)) continue
-      const r = (u.r + other.r) * (building ? 0.92 : 0.86)
+      const soldiers = u.kind === 'minion' && other.kind === 'minion'
+      const crossing = (u.kind === 'hero' && other.kind === 'minion') ||
+        (u.kind === 'minion' && other.kind === 'hero')
+      if (crossing && (u.dummy || other.dummy)) continue
+      if (!building && u.kind !== other.kind && !crossing) continue
+      const r = (u.r + other.r) * (building ? 0.92 : soldiers ? 1.05 : 0.86)
       const d2 = dist2(u, other)
       if (d2 >= r * r) continue
+      if (!building && (u.buffs?.ghost || other.buffs?.ghost || ghosted(u, this.time) || ghosted(other, this.time))) continue
       const d = Math.sqrt(d2)
       const x = d ? (u.x - other.x) / d : u.id < other.id ? 1 : -1
       const y = d ? (u.y - other.y) / d : 0
-      const push = (r - d) * (building ? 1 : 0.21)
-      const slide = building && u.kind !== 'monster' ? Math.min(0.19, push) : 0
+      const push = (r - d) * (building ? 1 : soldiers ? 0.5 : 0.21)
+      // A queued soldier at the back of a fight steps out to the side.
+      const behind = (crossing || (soldiers && u.team === other.team)) &&
+        x * Math.cos(u.angle) + y * Math.sin(u.angle) < -0.5
+      const slide = (building && u.kind !== 'monster') || behind ? Math.min(0.19, push) : 0
       const side = x * Math.sin(u.angle) - y * Math.cos(u.angle) > 1e-5 ? 1 : -1
       dx += push * x - slide * y * side
       dy += push * y + slide * x * side
@@ -1024,7 +1150,7 @@ export class Simulation {
     this.frame++
     if (this.time >= this.nextWave) this.spawnWave()
     if (Math.floor(this.time) !== second) {
-      for (const h of this.heroes) award(h, 3, 2)
+      for (const h of this.heroes) h.gold += 3
     }
     for (const u of this.units) {
       if (u.kind === 'hero') u._attackOvershoot = u.attackCd > 0 ? Math.max(0, dt - u.attackCd) : 0
@@ -1045,6 +1171,7 @@ export class Simulation {
     for (const h of this.heroes) {
       for (let i = 0; i < h.cd.length; i++) h.cd[i] = remaining(h.cd[i], dt)
       if (h.type === 6 && h.hp) tickTide(this, h, dt)
+      if (h.type === 7 && h.hp) tickStars(this, h, dt)
     }
     tickKegs(this)
     for (let i = this.timers.length - 1; i >= 0; i--) {
@@ -1068,23 +1195,38 @@ export class Simulation {
       const h = this.heroes[reverse ? this.heroes.length - 1 - i : i]
       this.updateHero(h, dt)
       if (!h.hp) continue
-      if (inFountain(h)) {
+      if (h.dummy) {
+        if (this.time - h._combat >= 5) h.hp = h.maxHp
+      } else if (inFountain(h)) {
         h.hp = Math.min(h.maxHp, h.hp + Math.ceil(h.maxHp * 0.25 * dt))
-      } else if (near(h, map.spawns[1 - h.team], 5.5)) {
+      } else if (near(h, map.spawns[1 - h.team], map.fountainRadius)) {
         this.damage(this.cores[1 - h.team], h, h.maxHp * 0.65 * dt)
       } else if (this.time - h._combat > 5 && this.frame % 5 === 0) {
         h.hp = Math.min(h.maxHp, h.hp + Math.ceil(h.maxHp * 0.0025))
       }
     }
-    for (const h of this.heroes) if (h.root) h.root = Math.max(0, round(h._rootUntil - this.time))
+    // Scan after both teams have placed wards and moved, regardless of seat order.
+    for (const h of this.heroes) {
+      if (h.root) h.root = Math.max(0, round(h._rootUntil - this.time))
+      if (!h.sweep) continue
+      for (const owner of this.heroes) {
+        if (owner.team === h.team || !owner.ward || !near(h, owner.ward, trinkets.sweep.radius)) continue
+        const { x, y } = owner.ward
+        owner.ward = null
+        this.emit('sweep', { src: h.id, x, y })
+      }
+    }
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[reverse ? this.units.length - 1 - i : i]
-      if (!u.hp || u.airborne) continue
-      if (u.kind === 'minion') this.updateMinion(u, dt)
-      if (u.kind === 'monster' && !u.stun) this.updateMonster(u, dt)
+      if (!u.hp) continue
+      if (u.kind === 'minion') {
+        if (u._sideBonus) updateSideSpeed(u, this.time)
+        this.updateMinion(u, dt)
+      }
+      if (u.kind === 'monster' && !u.stun && !u.airborne) this.updateMonster(u, dt)
     }
     this.units = this.units.filter((u) => {
-      if (u.hp && !structure(u) && u.kind !== 'keg' && !u.recall && !u.airborne && !u._dash && !u.root) this.separate(u)
+      if (u.hp && !structure(u) && u.kind !== 'keg' && !u.recall && !u.airborne && !u.untargetable && !u._dash && !u.root) this.separate(u)
       if (u.hp || u.kind === 'hero') return true
       this.byId.delete(u.id)
       return false
@@ -1123,10 +1265,28 @@ export class Simulation {
         Object.assign(state, { owner: u.owner, born: u.born, decay: u.decay, nextDecay: u.nextDecay, expires: u.expires })
       }
       if (u.kind === 'hero') {
-        if (u.type === 6) Object.assign(state, {
-          recast: u.recast.map(round), qTarget: hidden ? null : u.qTarget, dashing: !hidden && !!u._dash,
-          flurry: u.flurry, flurryTime: round(u.flurryTime),
-        })
+        if (u.type === 7) {
+          // The fixed markers have their own visibility after the caster leaves.
+          const seen = p => p && (u.team === team || this.inSight(team, p))
+          const point = p => ({ x: round(p.x), y: round(p.y) })
+          Object.assign(state, {
+            recast: u.recast.map(round), returning: u.returning,
+            anchor: seen(u.anchor) ? point(u.anchor) : null,
+            field: seen(u.field) ? { ...point(u.field), time: round(u.field.time), guard: u.field.guard } : null,
+            stars: u.stars, starTime: round(u.starTime), empower: round(u.empower),
+            untargetable: hidden ? 0 : round(u.untargetable),
+          })
+        }
+        if (u.type === 6) {
+          Object.assign(state, {
+            recast: u.recast.map(round), qTarget: hidden ? null : u.qTarget, dashing: !hidden && !!u._dash,
+            flurry: u.flurry, flurryTime: round(u.flurryTime),
+          })
+          if (u.team === team && (u._windup || u._wave)) {
+            const pending = [0, 1].filter(i => recastPending(u, i, this.time))
+            if (pending.length) state.recastPending = pending
+          }
+        }
         if (u.type === 5) Object.assign(state, {
           charges: u.charges, recharge: round(u.recharge), burnCd: round(u.burnCd),
           silver: u.silver, upgrades: u.upgrades.slice(),
@@ -1135,6 +1295,8 @@ export class Simulation {
           hidden,
           name: u.name,
           bot: u.bot,
+          canPlaceDummy: u.team === team && this.canPlaceDummy(u) ? true : undefined,
+          canRefill: u.team === team ? this.canRefill(u) : undefined,
           auto: u.auto,
           autoLearn: u.autoLearn,
           ranks: u.ranks.slice(),
@@ -1144,14 +1306,18 @@ export class Simulation {
           maxMana: u.maxMana,
           manaRegen: round(u.manaRegen),
           level: u.level,
-          xp: u.xp,
+          xp: Math.floor(u.xp + 1e-7),
           nextXp: u.nextXp,
           gold: u.gold,
           cs: u.cs,
           canShop: u.team === team && canShop(u),
           items: u.items.slice(),
           cd: u.cd.map(round),
+          trinket: u.team === team ? u.trinket : undefined,
           wardCd: u.team === team ? round(u.wardCd) : undefined,
+          sweep: u.team === team && u.sweep ? round(u.sweep) : undefined,
+          far: u.team === team && u.far
+            ? { x: round(u.far.x), y: round(u.far.y), remaining: round(u.far.until - this.time) } : undefined,
           recall: hidden ? 0 : round(u.recall),
           respawn: round(u.respawn),
           k: u.k,
@@ -1163,7 +1329,7 @@ export class Simulation {
           atk: u.atk,
           crit: u.crit,
           ap: u.ap,
-          armor: round(u.armor),
+          armor: round(u.armor * (u.buffs.fracture ? 0.6 : 1)),
           lifesteal: round(u.lifesteal),
           attackCd: round(u.attackCd),
           windup: !hidden && u._swing ? round(u._swing.release - this.time) : undefined,
@@ -1184,7 +1350,10 @@ export class Simulation {
         // Damage coordinates belong to the victim, even for our own projectiles.
         if (e.kind === 'damage' || e.kind === 'death') return this.inSight(team, e) || this.visible(team, this.byId.get(e.target))
         if (e.team === team) return true
-        if (e.kind === 'buy' || e.kind === 'sell') return false
+        if (e.kind === 'buy' || e.kind === 'sell' || e.kind === 'sweep') return false
+        // A visible departure does not grant sight of a landing point in fog.
+        if (e.kind === 'cast' && e.type === 7 && e.skill === 0 &&
+            !this.inSight(team, { x: e.tx, y: e.ty })) return false
         // A neutral camp may still be fighting an enemy hidden from this team.
         if (e.kind === 'attack' && e.team === 2 && this.byId.get(e.target)?.team !== team &&
             !this.inSight(team, { x: e.tx, y: e.ty })) return false

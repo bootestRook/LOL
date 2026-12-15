@@ -100,6 +100,13 @@ try {
     await click('[data-pose="6"]')
     await p.waitForTimeout(365)
     await shot('ult' + i)
+    if (i === 7) {
+      const back = p.locator('.pose-recast[aria-label="归轨"]')
+      assert.equal(await back.textContent(), 'Q3')
+      await back.click()
+      await frames(3)
+      await shot('return7')
+    }
   }
   assert.equal(models.size, heroes.length)
   await click('[data-action=close]')

@@ -1,16 +1,21 @@
-import { canLearn, castBuffer, heroes, manaCost, skillFor, skillKeys } from '../shared/data.js'
+import { canLearn, castBuffer, heroes, manaCost, skillFor, skillKeys, starLimit } from '../shared/data.js'
 import { allyWard, canAttack, canTargetSpell, distSq, inside, spellTarget } from '../shared/aim.js'
-import { map } from '../shared/map.js'
-import { ward, wardLocation } from '../shared/vision.js'
+import { blocked as inWall, map } from '../shared/map.js'
+import { trinkets, wardLocation } from '../shared/vision.js'
 import { panInput, wheelZoom } from './camera.js'
 import { createOrders } from './orders.js'
 
 const spells = skillKeys.map((key) => 'Key' + key)
 const wardSkill = -2
 const skillOf = (button) => button.id === 'ward' ? wardSkill : Number(button.dataset.skill)
-const definition = (me, skill) => skill === wardSkill ? ward : skillFor(me, skill)
-const valid = (u) => u && !u.hidden && u.hp > 0
+function definition(me, skill) {
+  if (skill === wardSkill) return trinkets[me.trinket]
+  const def = skillFor(me, skill)
+  return me.recastPending?.includes(skill) ? def.recast : def
+}
+const valid = (u) => u && !u.hidden && !u.untargetable && u.hp > 0
 const clip = (n) => Math.min(map.size, Math.max(0, n))
+const buildingHeight = { tower: 5.1, inhibitor: 3.4, core: 6.15 }
 
 // Pick the vertical silhouette from the camera projection, including the top of a tower.
 function pick(cursor, units, project, attacker) {
@@ -25,13 +30,9 @@ function pick(cursor, units, project, attacker) {
     const h =
       u.kind === 'hero' || u.type === 'super'
         ? 2.2
-        : u.kind === 'tower'
-          ? 4.35
-          : u.kind === 'core'
-            ? 5
-            : u.kind === 'monster'
-              ? Math.max(1.5, u.r * 1.95)
-              : 1.4
+        : u.kind === 'monster'
+          ? Math.max(1.5, u.r * 1.95)
+          : buildingHeight[u.kind] ?? 1.4
     const top = project(u.x, u.y, h + lift)
     const height = Math.max((base.y - top.y) / 2, width * 0.72)
     const dx = (cursor.x - (base.x + top.x) / 2) / width
@@ -57,6 +58,7 @@ export function createControls(
     world,
     miniWorld,
     getMe,
+    gameTime,
     blocked,
     toast,
     getUnits,
@@ -75,6 +77,7 @@ export function createControls(
   const $ = (selector) => root.querySelector(selector)
   const field = $('#field'),
     mini = $('#mini'),
+    dummyButton = $('#placeDummy'),
     cancelAim = $('#cancelAim')
   const stick = $('#stick'),
     knob = $('#knob'),
@@ -90,7 +93,8 @@ export function createControls(
   const priority = () => [...held.values()].at(-1)
   let aimState, cursor, mouse, right, middle, mapPress, joy, recallId, hoverId, pendingWard
   let clickMark = null
-  let attackMove = false,
+  let placing = false,
+    attackMove = false,
     ping = false,
     tab = false,
     dead = false
@@ -107,13 +111,16 @@ export function createControls(
     }
     const hostile = u && canAttack(getMe(), u)
     field.classList.toggle('hostile', attackMove || !!hostile)
-    const style = ping || aimState ? 'crosshair' : u && !hostile ? 'pointer' : ''
+    const style = ping || placing || aimState ? 'crosshair' : u && !hostile ? 'pointer' : ''
     if (field.style.cursor !== style) field.style.cursor = style
   }
 
   function jumpWards() {
     const wards = getWards()
-    if (pendingWard && performance.now() > pendingWard.until) pendingWard = null
+    // A slow render can take longer than this entire window. Expire a ward
+    // prediction on simulation time, or immediately after a confirmed removal.
+    if (pendingWard && (gameTime() > pendingWard.until || getMe().trinket !== 'ward' ||
+      (getMe().wardCd > 0 && !wards.some(w => w.id === pendingWard.id)))) pendingWard = null
     if (!pendingWard || wards.some(w => w.id === pendingWard.id)) return wards
     return [...wards, pendingWard]
   }
@@ -147,7 +154,7 @@ export function createControls(
   }
 
   function aim() {
-    if (attackMove) return { skill: -1 }
+    if (attackMove) return { skill: -1, ground: cursor && !cursor.map ? point(cursor) : null }
     if (!aimState) return null
     const { skill, x, y, cancel, ground } = aimState
     if (typeof aimState.id !== 'number') return targetAim(skill)
@@ -163,14 +170,15 @@ export function createControls(
     if (skill === wardSkill) {
       const me = getMe()
       const aim = ground ?? { x: me.x + x, y: me.y + y }
-      if (heroes[me.type].skills.some(s => s.target === 'ally')) {
-        pendingWard = { ...wardLocation(me, aim), id: me.id, aim, until: performance.now() + 400 }
+      if (me.trinket === 'ward' && heroes[me.type].skills.some(s => s.target === 'ally')) {
+        pendingWard = { ...wardLocation(me, aim), id: me.id, aim, until: gameTime() + 0.4 }
       }
       input({ ward: aim })
     } else {
       const me = getMe()
-      const def = skillFor(me, skill)
+      const def = definition(me, skill)
       const cast = { skill, x, y, ground }
+      if (me.type === 6 && def.second) cast.second = true
       let chase
       if (def.target) {
         // Pick from the same interpolated positions as the preview. A new
@@ -194,7 +202,7 @@ export function createControls(
         right = null
         clickMark = { x: chase.x, y: chase.y, target: chase.id }
         command.stop(false, { cast })
-      } else input({ cast })
+      } else command.cast(cast)
     }
     if (motion.matches) {
       buttons.get(skill).animate(
@@ -220,8 +228,29 @@ export function createControls(
       cancelAim.hidden = true
     }
     aimState = null
+    if (placing) {
+      placing = false
+      dummyButton.setAttribute('aria-pressed', 'false')
+    }
     attackMove = ping = false
   }
+  function placeDummy(p) {
+    if (!getMe().canPlaceDummy || !p) return
+    const dummy = point(p)
+    if (inWall(dummy.x, dummy.y)) return toast('请在空地放置假人')
+    finishAim()
+    input({ dummy })
+  }
+  if (dummyButton) on(dummyButton, 'click', () => {
+    if (blocked() || !getMe().hp) return
+    const active = placing
+    finishAim()
+    if (!active) {
+      right = null
+      placing = true
+      dummyButton.setAttribute('aria-pressed', 'true')
+    }
+  })
   function learn(skill) {
     if (canLearn(getMe(), skill)) input({ learn: skill })
     else toast(getMe().points ? '尚未达到升级条件' : '暂无可用技能点')
@@ -233,7 +262,7 @@ export function createControls(
     }
     const me = getMe()
     if (!me?.hp) return
-    const def = skillFor(me, skill)
+    const def = definition(me, skill)
     if (def.mode !== 'self' && !canTargetSpell(me, def, me)) return
     if (!ready(skill)) return
     finishAim()
@@ -243,14 +272,17 @@ export function createControls(
   function ready(skill) {
     const me = getMe()
     if (!me?.hp) return false
+    const def = definition(me, skill)
+    const pending = me.recastPending?.includes(skill)
     let reason
     if (skill === wardSkill) {
-      if (me.wardCd > 0) reason = '观星灯冷却中'
+      if (me.wardCd > 0) reason = def.name + '冷却中'
     } else if (skill < 4 && !me.ranks[skill]) {
       reason = skill === 2 && me.level < 6 ? '升至 6 级解锁大招' : '请先学习技能'
-    } else if (me.cd[skill] > castBuffer) reason = '技能冷却中'
-    else if (me.mana < manaCost(me, skill)) reason = heroes[me.type].energy ? '能量不足' : '法力不足'
-    if (me.stun && !definition(me, skill).dispel) reason = '眩晕中'
+    } else if (!pending && me.cd[skill] > castBuffer) reason = '技能冷却中'
+    else if (me.type === 7 && skill === 2 && me.stars < starLimit) reason = `星印不足　${me.stars} / ${starLimit}`
+    else if (me.mana < (pending ? def.mana : manaCost(me, skill))) reason = heroes[me.type].energy ? '能量不足' : '法力不足'
+    if (me.stun && !def.dispel) reason = '眩晕中'
     if (me.airborne) reason = '击飞中'
     if (reason) toast(reason)
     return !reason
@@ -265,7 +297,7 @@ export function createControls(
     right = null
     const button = buttons.get(skill)
     aimState = { id, skill, button, x: 0, y: 0, cancel: false, sx: touch?.clientX, sy: touch?.clientY }
-    if (definition(getMe(), skill).global) {
+    if (definition(getMe(), skill).global || (skill === wardSkill && getMe().trinket === 'far')) {
       mini.style.cursor = 'crosshair'
       if (touch) {
         aimState.global = true
@@ -342,6 +374,7 @@ export function createControls(
     'KeyH',
     'KeyB',
     'KeyG',
+    'KeyT',
     'ArrowLeft',
     'ArrowRight',
     'ArrowUp',
@@ -370,7 +403,7 @@ export function createControls(
       }
       return
     }
-    if (key === 'Escape' && (aimState || attackMove || ping)) return finishAim()
+    if (key === 'Escape' && (aimState || attackMove || ping || placing)) return finishAim()
     if (key === 'Tab' || key === 'KeyP' || key === 'Escape') {
       tab = key === 'Tab'
       return panel(tab ? 'scores' : key === 'KeyP' ? 'shop' : 'settings')
@@ -387,6 +420,7 @@ export function createControls(
       return
     }
     if (!getMe()?.hp) return
+    if (key === 'KeyT') return placeDummy(cursor)
     if (skill !== -1) {
       const quick = settings.smartCast[skill === wardSkill ? '4' : skillKeys[skill]]
       const preview = e.shiftKey || (quick && settings.castIndicator)
@@ -395,8 +429,7 @@ export function createControls(
     if (key === 'KeyB') return recall(key)
     finishAim()
     right = null
-    if (key === 'KeyA') attackMove = true
-    if (key === 'KeyX') issue(cursor, true)
+    if (key === 'KeyA' || key === 'KeyX') attackMove = true
     if (key === 'KeyS' || key === 'KeyH') {
       clickMark = null
       command.stop(key === 'KeyH', { stop: true })
@@ -451,14 +484,15 @@ export function createControls(
       return
     }
     if (e.button === 2) {
-      if (aimState || attackMove || ping) return finishAim()
+      if (aimState || attackMove || ping || placing) return finishAim()
       const target = issue(p, e.shiftKey)
       if (target === false && !p.map) {
-        right = { id: e.pointerId, next: performance.now() + 125, sweep: e.shiftKey }
+        right = { id: e.pointerId, next: performance.now() + 75, sweep: e.shiftKey }
       }
       return
     }
     if (e.button !== 0) return
+    if (placing) return placeDummy(p)
     if (ping || e.altKey) {
       const { x, y } = point(p)
       finishAim()
@@ -550,7 +584,7 @@ export function createControls(
     // onto the minimap, or hold the skill and pan there with a second finger.
     if (aimState.global && document.elementFromPoint(e.clientX, e.clientY) === mini) lookAtMap(e)
     const def = definition(getMe(), aimState.skill)
-    const range = aimState.global ? 12 : def.range
+    const range = def.global ? 12 : def.range
     // The knob stays in its ring, but a targeted skill can point beyond it.
     const reach = def.target && d > 64 ? 1 / 64 : scale
     aimState.x = dx * reach * range
@@ -647,7 +681,7 @@ export function createControls(
       const now = performance.now()
       if (right && cursor && now >= right.next) {
         issue(cursor, right.sweep, true)
-        right.next = now + 60
+        right.next = now + 32
       }
     }
     command.update(joy, priority())
@@ -663,6 +697,7 @@ export function createControls(
     clickMark: () => clickMark,
     destination: command.destination,
     attackTarget: command.attackTarget,
+    landStrike: command.landStrike,
     dispose() {
       listeners.abort()
       cancel()

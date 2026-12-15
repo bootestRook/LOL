@@ -1,7 +1,8 @@
 import { heroes, items, recommend, salePrice, skillKeys, summoners, upgrades, upgradeCost } from '../shared/data.js'
 import { lanes } from '../shared/selection.js'
+import { trinkets } from '../shared/vision.js'
 import { head, spellArt, skillArt, timeText } from './ui.js'
-import { itemArt, portrait } from './assets.js'
+import { asset, itemArt, portrait } from './assets.js'
 import './panels.css'
 
 const coin = `<svg aria-hidden="true" viewBox="0 0 24 24" class="yp-coin">
@@ -26,6 +27,7 @@ const closeButton = `<button class="yp-close" data-op="close" aria-label="关闭
 </button>`
 
 const itemIcon = (i) => `<img src="${itemArt(i)}" alt="${items[i].name}" draggable="false">`
+const trinketIcon = (key) => `<img src="${asset(`/art/trinket-${key}.svg`)}" alt="">`
 const inventory = (h, editable = false) =>
   Array.from({ length: 6 }, (_, slot) => {
     const i = h.items[slot]
@@ -59,10 +61,15 @@ function tooltips(container) {
     tip.hidden = true
   }
   function reveal(target) {
-    const anchor = target.closest('[data-gear], [data-spell]')
+    const anchor = target.closest('[data-gear], [data-spell], [data-trinket]')
     if (!anchor) return hide()
-    const { gear, spell } = anchor.dataset
-    if (gear != null) {
+    const { gear, spell, trinket } = anchor.dataset
+    if (trinket) {
+      const item = trinkets[trinket]
+      tip.innerHTML = `<h3>${trinketIcon(trinket)}${item.name}<em>饰品 · 4</em></h3>
+        <p>${item.desc}</p><p>持续 ${item.duration} 秒　冷却 ${item.cooldown} 秒</p>
+        <p>免费更换，保留冷却进度。</p>`
+    } else if (gear != null) {
       const item = items[gear]
       tip.innerHTML = `<h3>${itemIcon(gear)}${item.name}<em>${coin}${item.cost}</em></h3><div class="yp-attributes">${attributes(item)}</div>`
     } else {
@@ -85,7 +92,7 @@ function tooltips(container) {
     if (e.pointerType === 'mouse') reveal(e.target)
   })
   container.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch' && e.target.closest('.yp-board')) reveal(e.target)
+    if (e.pointerType === 'touch' && e.target.closest('.yp-board, [data-trinket]')) reveal(e.target)
     else hide()
   })
   container.addEventListener('pointerup', (e) => {
@@ -100,7 +107,7 @@ function shop(container, player, input, showUpgrades) {
   const next = () => order.find((i) => !player.items.includes(i))
   let selected = showUpgrades ? null : next() ?? order[0]
   let gear = player.items.join()
-  const wallet = (h) => [h.gold, h.auto, h.canShop, h.silver, h.upgrades].join()
+  const wallet = (h) => [h.gold, h.auto, h.canShop, h.silver, h.upgrades, h.trinket, h.level].join()
   let status = wallet(player)
   container.innerHTML = `
     <section class="yp-sheet yp-shop" role="dialog" aria-modal="true" aria-label="装备商店">
@@ -151,6 +158,11 @@ function shop(container, player, input, showUpgrades) {
       </div>
       <footer class="yp-bag">
         <div class="yp-slots"></div>
+        <div class="yp-trinkets" role="group" aria-label="饰品">
+          <strong>饰品</strong>
+          ${Object.entries(trinkets).map(([key, item]) => `
+            <button data-trinket="${key}">${trinketIcon(key)}${item.name}<b></b></button>`).join('')}
+        </div>
         <button data-op="auto" role="switch">自动出装<span></span></button>
       </footer>
     </section>`
@@ -167,6 +179,7 @@ function shop(container, player, input, showUpgrades) {
   const name = container.querySelector('.yp-detail-name h3')
   const stats = container.querySelector('.yp-detail .yp-attributes')
   const bag = container.querySelector('.yp-slots')
+  const accessories = [...container.querySelectorAll('[data-trinket]')]
   const buy = container.querySelector('[data-op=buy]')
   const sell = container.querySelector('[data-op=sell]')
   const auto = container.querySelector('[data-op=auto]')
@@ -202,6 +215,16 @@ function shop(container, player, input, showUpgrades) {
     }
     for (const b of bag.querySelectorAll('button'))
       b.setAttribute('aria-pressed', String(+b.dataset.gear === selected))
+    for (const button of accessories) {
+      const key = button.dataset.trinket
+      const current = player.trinket === key
+      const level = trinkets[key].level
+      const locked = player.level < level
+      button.disabled = current || locked || !player.canShop
+      button.setAttribute('aria-pressed', String(current))
+      updateText(button.querySelector('b'),
+        current ? '已装备' : locked ? level + '级解锁' : player.canShop ? '免费更换' : '需回城')
+    }
     auto.setAttribute('aria-checked', String(!!player.auto))
     access.classList.toggle('yp-away', !player.canShop)
     updateText(access, player.canShop ? '可交易' : '回到泉水后可交易')
@@ -235,6 +258,7 @@ function shop(container, player, input, showUpgrades) {
   return {
     click(button) {
       if (button.dataset.gear != null) select(+button.dataset.gear)
+      if (button.dataset.trinket) input({ trinket: button.dataset.trinket })
       if (button === stardust) select(null)
       if (button.dataset.upgrade != null) input({ upgrade: +button.dataset.upgrade })
       if (button === auto) input({ auto: !player.auto })

@@ -76,11 +76,13 @@ test('ward preview matches the server cap and backs out of a solid endpoint', ()
 test('vision follows the ward and its own brush through owner death and expires on time', () => {
   const s = match()
   s.nextWave = Infinity
-  const h = Object.assign(s.heroes[0], { x: 55, y: 58 })
-  const point = { x: 55, y: 54 }
-  const concealed = Object.assign(s.heroes[5], { x: 53.5, y: 55.5 })
-  const otherBrush = Object.assign(s.heroes[6], { x: 49.4, y: 46.45 })
-  const exposed = Object.assign(s.heroes[7], { x: 60, y: 60 })
+  const h = Object.assign(s.heroes[0], { x: 72, y: 68 })
+  const point = { x: 67, y: 67 }
+  const concealed = Object.assign(s.heroes[5], { x: 67.5, y: 69.5 })
+  const otherBrush = Object.assign(s.heroes[6], { x: 61.5, y: 59.25 })
+  const exposed = Object.assign(s.heroes[7], { x: 73, y: 73 })
+  assert.notEqual(brushAt(otherBrush.x, otherBrush.y), -1)
+  assert.ok(Math.hypot(point.x - otherBrush.x, point.y - otherBrush.y) < ward.radius)
   assert.equal(brushAt(point.x, point.y), brushAt(concealed.x, concealed.y))
   assert.notEqual(brushAt(point.x, point.y), brushAt(otherBrush.x, otherBrush.y))
   assert.equal(s.visible(0, concealed), false)
@@ -162,8 +164,8 @@ test('snapshots conceal remote movement and purchases, brush breaks sight until 
   s.tick()
   assert.ok(s.snapshot(0).events.every((e) => e.kind !== 'buy'))
   assert.ok(s.snapshot(1).events.some((e) => e.kind === 'buy'))
-  const h = Object.assign(s.heroes[2], { x: 60, y: 60 })
-  const enemy = Object.assign(s.heroes[6], { x: 54, y: 55 })
+  const h = Object.assign(s.heroes[2], { x: 75, y: 75 })
+  const enemy = Object.assign(s.heroes[6], { x: 69, y: 70 })
   s.tick()
   const snap = s.snapshot(0)
   assert.deepEqual(snap, s.snapshot(0))
@@ -172,7 +174,7 @@ test('snapshots conceal remote movement and purchases, brush breaks sight until 
   assert.equal(snap.units[6].y, -1)
   const enemyStart = enemy.x
   s.input(enemy.id, { attack: true })
-  h.x = 58
+  h.x = 73
   waitForEvent(s, enemy.id, 'attack')
   assert.equal(s.snapshot(0).units[6].x, enemyStart)
   assert.equal(h.hp, h.maxHp)
@@ -211,33 +213,76 @@ test('recall interruption, shield absorption, assists and respawn lifecycle', ()
   s.input(h.id, { recall: true })
   step(s, 80)
   assert.equal(h.recall, 0)
-  assert.ok(h.x < 15 && h.y > 105)
+  const spawn = map.spawns[h.team]
+  assert.ok(Math.hypot(h.x - spawn.x, h.y - spawn.y) < map.fountainRadius)
   assert.ok(s.events.some((e) => e.kind === 'recall' && e.src === 0))
 })
 
-test('a wave opens each tier in turn and a single breached lane unlocks the core', () => {
+test('a lane inhibitor protects both guards and only their destruction opens the core to a wave', () => {
   const s = match()
   const h = s.heroes[0]
-  const lane = s.structures.filter((u) => u.team === 1 && u.lane === 1)
-  const core = s.structures.find((u) => u.team === 1 && u.kind === 'core')
+  const lane = s.structures.filter((u) => u.kind === 'tower' && u.team === 1 && u.lane === 1)
+  const inhibitor = s.inhibitors.find(u => u.team === 1 && u.lane === 1)
+  assert.equal(s.inhibitors.length, 6)
+  assert.equal(inhibitor.tier, undefined)
+  assert.equal(inhibitor.range, 0)
+  assert.equal(inhibitor.maxHp, 2800)
+  assert.equal(inhibitor.maxHp + lane[2].maxHp, 8400)
+  const guards = s.structures.filter(u => u.team === 1 && u.tier === 4)
+  const core = s.cores[1]
+  assert.equal(guards.length, 2)
+  assert.ok(guards.every(t => t.kind === 'tower' && t.lane === null))
   assert.equal(s.damage(h, lane[0], 500), 0)
   s.spawnWave()
   const escort = s.units.find((u) => u.team === 0 && u.kind === 'minion')
   const escortTo = (t) => {
     escort.x = t.x
     escort.y = t.y
-    s.updateTower(t)
+    for (const u of s.structures) if (u.hp) s.updateTower(u)
   }
   escortTo(lane[1])
   assert.ok(lane[1].locked)
+  escortTo(inhibitor)
+  assert.ok(inhibitor.locked)
+  assert.equal(s.damage(h, inhibitor, 500), 0)
+  assert.equal(inhibitor.target, null)
   escortTo(core)
-  assert.ok(core.locked)
-  for (const tower of [...lane, core]) {
-    escort.hp = escort.maxHp
+  for (const t of [...guards, core]) {
+    assert.ok(t.locked)
+    assert.equal(s.damage(h, t, 500), 0)
+  }
+  for (const tower of lane) {
     escortTo(tower)
     assert.ok(!tower.locked)
     assert.equal(s.damage(h, tower, 99999), tower.maxHp)
   }
+  escortTo(core)
+  assert.ok(guards.every(t => t.locked))
+  assert.ok(inhibitor.locked)
+  escortTo(inhibitor)
+  assert.ok(!inhibitor.locked)
+  const gold = s.heroes.map(u => u.gold)
+  assert.equal(s.damage(h, inhibitor, inhibitor.hp), inhibitor.maxHp)
+  assert.deepEqual(s.heroes.map(u => u.gold), gold)
+  assert.ok(s.events.some(e => e.kind === 'tower' && e.targetKind === 'inhibitor' && e.target === inhibitor.id))
+  assert.ok(s.inhibitors.every(t => t === inhibitor || t.hp === t.maxHp))
+  escortTo(lane[0])
+  assert.ok(guards.every(t => t.locked))
+  escortTo(core)
+  assert.ok(guards.every(t => !t.locked))
+  for (const t of guards) {
+    assert.ok(core.locked)
+    assert.equal(s.damage(h, core, 500), 0)
+    assert.equal(s.damage(h, t, t.hp), t.maxHp)
+    assert.ok(s.events.some(e => e.kind === 'tower' && e.target === t.id))
+    escortTo(core)
+  }
+  assert.equal(s.winner, null)
+  assert.ok(!core.locked)
+  escortTo(lane[0])
+  assert.ok(core.locked)
+  escortTo(core)
+  assert.equal(s.damage(h, core, core.hp), core.maxHp)
   assert.equal(s.winner, 0)
   assert.ok(s.events.some((e) => e.kind === 'tower' && e.target === core.id))
   const end = s.snapshot(0)
@@ -272,7 +317,7 @@ test('camp timer, individual buffs and team boss buffs survive snapshot serializ
 test('a complete 5v5 bot match reaches a legal result with all combat systems active', () => {
   const s = match(true),
     seen = new Set()
-  // Allow all three siege-wave phases with the 01:05 opening.
+  // Allow all three siege-wave phases.
   for (let i = 0; i < 20 * 60 * 30 && s.winner === null; i++) {
     s.tick()
     for (const e of s.events) seen.add(e.kind)
@@ -297,23 +342,28 @@ test('a complete 5v5 bot match reaches a legal result with all combat systems ac
   assert.ok(['attack', 'cast', 'damage', 'heal', 'kill', 'boss', 'tower', 'buy'].every((k) => seen.has(k)))
   const defeated = s.structures.find((u) => u.kind === 'core' && !u.hp)
   assert.deepEqual([defeated.x, defeated.y], [map.cores[1 - s.winner].x, map.cores[1 - s.winner].y])
-  assert.ok(s.structures.some((u) => u.tier === 3 && u.team === defeated.team && !u.hp))
+  const breached = s.inhibitors.filter(u => u.team === defeated.team && !u.hp)
+  assert.ok(breached.length)
+  for (const inhibitor of breached) {
+    assert.ok(s.structures.some(u => u.tier === 3 && u.team === defeated.team && u.lane === inhibitor.lane && !u.hp))
+  }
+  assert.equal(s.structures.filter(u => u.tier === 4 && u.team === defeated.team && !u.hp).length, 2)
 })
 
 test('smart casting follows the attack order and stops targeting a hidden hero', () => {
   const s = match()
-  const h = Object.assign(s.heroes[1], { x: 60, y: 60 })
-  const chosen = Object.assign(s.heroes[5], { x: 60, y: 65 })
-  Object.assign(s.heroes[6], { x: 62, y: 60 })
+  const h = Object.assign(s.heroes[1], { x: 75, y: 75 })
+  const chosen = Object.assign(s.heroes[5], { x: 75, y: 80 })
+  Object.assign(s.heroes[6], { x: 77, y: 75 })
   const cast = { skill: 0, x: 0, y: 0 }
   s.input(1, { learn: 0, attack: true, target: chosen.id, cast })
   s.tick()
-  assert.ok(s.events.find((e) => e.kind === 'cast').ty > 65)
+  assert.ok(s.events.find((e) => e.kind === 'cast').ty > 80)
   h.cd[0] = 0
-  Object.assign(chosen, { x: 55, y: 54 })
+  Object.assign(chosen, { x: 69, y: 70 })
   assert.ok(!s.visible(0, chosen))
   s.input(1, { cast })
-  assert.ok(waitForEvent(s, 1, 'cast').tx > 65)
+  assert.ok(waitForEvent(s, 1, 'cast').tx > 80)
 })
 
 test('an explicit attack never chases or retargets, and recall cancels orders', () => {
@@ -474,13 +524,10 @@ test('all hero level curves cap at 18, auto-learning the ultimate at 6, 11 and 1
     assert.equal(h.maxHp, def.hp)
     assert.equal(h.maxMana, def.mana)
     assert.equal(h.atk, def.atk)
-    assert.equal(h.manaRegen, [1.45, 1.4, 1.8, 1.46, 2.3, 1.6, 10][h.type])
+    assert.equal(h.manaRegen, [1.45, 1.4, 1.8, 1.46, 2.3, 1.6, 10, 1.6][h.type])
     s.input(h.id, { autoLearn: true })
     for (let level = 2; level <= 18; level++) {
-      h.xp = h.nextXp - 1
-      s.spawnMonster(map.camps.find((p) => p.kind === 'small'))
-      const u = s.units.at(-1)
-      s.damage(h, u, u.hp)
+      s.gainXp(h, h.nextXp - h.xp)
       assert.equal(h.level, level)
       assert.equal(h.points, 0)
       assert.equal(h.ranks[2], Math.floor((level - 1) / 5))
@@ -528,9 +575,9 @@ test('last hits grant CS and most of the gold, nearby allies share experience', 
   const s = match()
   s.spawnWave()
   const m = s.units.find((u) => u.kind === 'minion' && u.team === 1)
-  Object.assign(m, { x: 60, y: 60, hp: 1 })
-  const archer = Object.assign(s.heroes[1], { x: 60, y: 65 })
-  const ally = Object.assign(s.heroes[3], { x: 64, y: 60 })
+  Object.assign(m, { x: 75, y: 75, hp: 1 })
+  const archer = Object.assign(s.heroes[1], { x: 75, y: 80 })
+  const ally = Object.assign(s.heroes[3], { x: 79, y: 75 })
   s.input(1, { attack: true, target: m.id })
   assert.equal(waitForEvent(s, archer.id, 'damage').target, m.id)
   assert.equal(m.hp, 0)

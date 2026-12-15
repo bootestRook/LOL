@@ -88,7 +88,7 @@ function spellButtons(type, k, i) {
   const skill = heroes[type].skills[k]
   const first = `<button class="pose-spell" data-pose="${poses.length + i}" aria-label="${skill.name}"><img src="${skillArt(type, k)}" alt=""><b>${skillKeys[k]}</b></button>`
   if (!skill.recast) return first
-  return first + `<button class="pose-spell pose-recast" data-pose="${firstRecast + i}" aria-label="${skill.recast.name}"><img src="${skillArt(type, k + 'b')}" alt=""><b>${skillKeys[k]}2</b></button>`
+  return first + `<button class="pose-spell pose-recast" data-pose="${firstRecast + i}" aria-label="${skill.recast.name}"><img src="${skillArt(type, k + 'b')}" alt=""><b>${skillKeys[k]}${type === 7 ? 3 : 2}</b></button>`
 }
 
 // The mage hovers above the plinth, so her resting and portrait framing sit higher.

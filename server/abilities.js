@@ -1,10 +1,11 @@
-import { heroes, cooldown, manaCost, skillFor } from '../shared/data.js'
+import { heroes, cooldown, manaCost, skillFor, starLimit } from '../shared/data.js'
 import { canTargetSpell, smartAim, spellTarget, destination, weakestAlly, mobile, distSq, inside, contact, allyWard } from '../shared/aim.js'
 import { applySummoner } from './summoners.js'
 import { burn, castArtisan } from './lanterns.js'
 import { primeSpellblade } from './spellblade.js'
 import { canRecast, castTide, onTideAttack, primeFlurry, stopDash } from './tide.js'
 import { kick } from './kick.js'
+import { castStars, gainStar } from './stars.js'
 
 export function resolveTarget(sim, hero, skill, targetId, point, pendingWard) {
   if (targetId != null) {
@@ -22,14 +23,15 @@ export function resolveTarget(sim, hero, skill, targetId, point, pendingWard) {
 
 export function cast(sim, hero, index, dx = 0, dy = 0, autoAim = true, targetId) {
   if (!Number.isInteger(index) || index < 0 || index >= heroes[hero.type].skills.length) return false
-  if (hero.hp <= 0 || hero.cd[index] > 0) return false
+  if (hero.hp <= 0 || hero.untargetable || hero.cd[index] > 0) return false
+  if (hero.type === 7 && index === 2 && hero.stars !== starLimit) return false
   if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(Math.hypot(dx, dy))) return false
 
   const skill = skillFor(hero, index)
   if (hero._windup && index < 4) return false
   if (hero.airborne || (hero.stun > 0 && !skill.dispel)) return false
   if (hero.root && (skill.blink || skill.mode === 'dash' || (skill.second && index === 0))) return false
-  if (skill.second && !canRecast(sim, hero, index)) return false
+  if (hero.type === 6 && skill.second && !canRecast(sim, hero, index)) return false
   const rank = index < 4 ? hero.ranks[index] : 1
   const cost = manaCost(hero, index)
   if (!rank || (index === 2 && hero.level < 6) || hero.mana < cost) return false
@@ -43,7 +45,7 @@ export function cast(sim, hero, index, dx = 0, dy = 0, autoAim = true, targetId)
     if (hero.root && skill.target === 'ally' && target !== hero) return false
     dx = target.x - hero.x
     dy = target.y - hero.y
-  } else if (skill.second && index === 0) {
+  } else if (hero.type === 6 && skill.second && index === 0) {
     target = sim.byId.get(hero.qTarget)
   } else if (auto && skill.mode !== 'self') {
     const aim = smartAim(sim.units, hero, index, skill, (u) => sim.visible(hero.team, u))
@@ -54,7 +56,7 @@ export function cast(sim, hero, index, dx = 0, dy = 0, autoAim = true, targetId)
   const end = target ?? destination(hero, skill, dx, dy)
   if (skill.spell === 'flash' && distSq(origin, end) < 0.01) return false
   const { radius } = skill
-  const enemy = (u) => u.hp > 0 && u.team !== hero.team && mobile(u)
+  const enemy = (u) => u.hp > 0 && !u.untargetable && u.team !== hero.team && mobile(u)
   let locked
   if (hero.type === 2 && index === 1) {
     let nearest = Infinity
@@ -74,7 +76,7 @@ export function cast(sim, hero, index, dx = 0, dy = 0, autoAim = true, targetId)
   }
 
   if (skill.spell === 'heal') target = weakestAlly(sim.units, hero, radius, false)
-  if (!skill.charges && !skill.second) hero.cd[index] = cooldown(hero, index)
+  if (!skill.charges && !skill.second && !skill.window) hero.cd[index] = cooldown(hero, index)
   hero.mana -= cost
   if (index < 4 && skill.target !== 'shot') primeSpellblade(hero, sim.time)
   hero.recall = 0
@@ -110,11 +112,12 @@ export function cast(sim, hero, index, dx = 0, dy = 0, autoAim = true, targetId)
       target.root = skill.windup
       target._rootUntil = sim.time + skill.windup
     }
-    hero._windup = { until: sim.time + skill.windup, release }
+    hero._windup = { skill: index, until: sim.time + skill.windup, release }
   } else release()
   return true
 
   function release() {
+    if (hero.type === 7) return castStars(sim, hero, index, origin, end, rank)
     if (hero.type === 5) return castArtisan(sim, hero, index, end, rank, cost)
     if (hero.type === 6) {
       if (index === 2) return kick(sim, hero, target, rank)
@@ -127,7 +130,7 @@ export function cast(sim, hero, index, dx = 0, dy = 0, autoAim = true, targetId)
 function applyAbility(sim, hero, index, origin, end, locked, rank) {
   const { atk, maxHp, _life } = hero
   const { radius } = heroes[hero.type].skills[index]
-  const enemy = (u) => u.hp > 0 && u.team !== hero.team && mobile(u)
+  const enemy = (u) => u.hp > 0 && !u.untargetable && u.team !== hero.team && mobile(u)
   const bonusAtk = atk - heroes[hero.type].atk
   const scale = (base, perRank, ratio) => base + perRank * (rank - 1) + ratio * bonusAtk
   const later = (delay, apply) =>
@@ -245,6 +248,7 @@ export function passive(sim, hero, target, dealt = 0) {
   if (hero.type === 5) return burn(sim, hero, target)
   if (hero.type === 6) return onTideAttack(sim, hero, target, dealt)
   if (!mobile(target)) return
+  if (hero.type === 7) return gainStar(hero)
   if (hero.type === 0) {
     if (hero._empowered !== hero._life) return
     hero._empowered = null

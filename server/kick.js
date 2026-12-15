@@ -24,7 +24,7 @@ function lift(unit) {
 function collide(sim, k, from) {
   const { kickRadius } = heroes[k.hero.type].skills[2]
   for (const u of sim.units) {
-    if (!u.hp || !mobile(u) || u.team === k.hero.team || k.hit.has(u.id)) continue
+    if (!u.hp || u.untargetable || !mobile(u) || u.team === k.hero.team || k.hit.has(u.id)) continue
     if (contact(u, from, k.target, kickRadius) === Infinity) continue
     k.hit.add(u.id)
     lift(u)
@@ -33,7 +33,7 @@ function collide(sim, k, from) {
 }
 
 export function kick(sim, hero, target, rank) {
-  if (!sim.visible(hero.team, target)) {
+  if (target.untargetable || !sim.visible(hero.team, target)) {
     hero.cd[2] = 0
     return
   }

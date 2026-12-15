@@ -1,5 +1,39 @@
 import * as T from 'three'
-import { ward } from '../shared/vision.js'
+import { trinkets, ward } from '../shared/vision.js'
+
+const amber = new T.Color(0xff8b49)
+const azure = new T.Color(0x47beff)
+
+// Keep the full detection boundary visible while a ripple radiates out.
+export function drawSweep(b, { x, y, sweep }, t) {
+  const r = trinkets.sweep.radius
+  const fade = Math.min(1, sweep * 4)
+  b.tell.ring('ripple', x, y, 0.12, r * 1.02, amber, 0.74 * fade)
+  if (!t) return
+  const pulse = (t * 0.8) % 1
+  b.ink.ring('ripple', x, y, 0.13, r * pulse, amber, (1 - pulse) * fade)
+  b.light.ring('ripple', x, y, 0.14, r * pulse, b.gold, (1 - pulse) * fade)
+}
+
+export function drawSweepHit(b, { x, y, id }, p) {
+  const a = 1 - p
+  b.wave(x, y, 1.6 * (1 - a * a), amber, a)
+  b.burst(x, y, 0.88, 1.22, amber, p, 9, id)
+  // The crossed-out lantern stays legible even when a ward was hidden in brush.
+  b.tell.sprite('lantern', x, y, 1.28, 1.45, b.shade, a)
+  b.tell.sprite('lantern', x, y, 1.28, 1.24, b.gold, a)
+  b.tell.sprite('shard', x, y, 1.28, 0.25, amber, a, 0.86, 8)
+}
+
+export function drawFar(b, { x, y, remaining }) {
+  const fade = Math.min(1, remaining * 3)
+  const r = trinkets.far.radius
+  b.tell.ring('ripple', x, y, 0.12, r * 1.02, azure, fade * 0.8)
+  b.light.ring('disc', x, y, 0.15, r, azure, fade * 0.13)
+  b.tell.sprite('ripple', x, y, 1.1, 0.88, b.ice, fade, 0, 1.75)
+  b.tell.sprite('shard', x, y, 1.1, 0.66, azure, fade, 0, 0.67)
+  b.tell.sprite('star', x, y, 1.1, 0.43, b.white, fade)
+}
 
 // Sight lanterns only arrive in the owning team's snapshots.
 export function createLanterns(scene) {

@@ -1,17 +1,33 @@
 import { move } from '../shared/map.js'
 
+// A click supplies an endpoint, whereas a stick supplies a direction. Never
+// predict beyond the final short step while waiting for the arrival snapshot.
+function advance(pos, command, speed, seconds, radius) {
+  const { moveTo } = command
+  const x = moveTo ? moveTo.x - pos.x : command.x
+  const y = moveTo ? moveTo.y - pos.y : command.y
+  const distance = Math.hypot(x, y)
+  if (!distance) return pos
+  const scale = moveTo ? Math.min(1, speed * seconds / distance)
+    : speed * seconds / Math.max(1, distance)
+  return move(pos, x * scale, y * scale, radius)
+}
+
 // Follow a new direction on the next render, between the host's 20 Hz updates.
 // Only the displayed position is predicted. Range checks, spells and collision
 // outcomes always use the simulation's position.
-export function playerMotion(last, me, command, dt, age) {
+export function playerMotion(last, me, command, dt, age, from = me) {
   if (!last || !me.hp || me.stun || me.root || me.airborne || me.dashing || me.recall || age > 0.12) return me
+  // Only the host knows the route for a targeted spell or touch pursuit.
+  // Correcting towards a succession of stationary predictions pulses at 20 Hz.
+  if (!(command.x || command.y) && (command.cast?.chase || command.priority)) {
+    const w = Math.min(1, age / 0.05)
+    return { x: from.x + (me.x - from.x) * w, y: from.y + (me.y - from.y) * w }
+  }
   if (me.windup && (command.attack || !(command.x || command.y))) return me
-  const speed = me.speed / Math.max(1, Math.hypot(command.x, command.y))
-  const vx = command.x * speed, vy = command.y * speed
   const step = Math.min(dt, 0.08)
-  const p = move(last, vx * step, vy * step, me.r)
-  const lead = Math.min(age, 0.05)
-  const goal = move(me, vx * lead, vy * lead, me.r)
+  const p = advance(last, command, me.speed, step, me.r)
+  const goal = advance(me, command, me.speed, Math.min(age, 0.05), me.r)
   const dx = goal.x - p.x, dy = goal.y - p.y
   // A change of direction just before a network update can put the new
   // goal on the opposite side. Limit corrections per frame, especially at

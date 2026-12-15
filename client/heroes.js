@@ -56,7 +56,7 @@ export function createHero(type, team = 0) {
   function update(t, dt, state) {
     move(t, dt, state)
     const flash = .71 * state.hit + (state.skill === 4 ? .24 * Math.sin(Math.PI * state.attack) : 0)
-    const covered = !!state.inBrush
+    const covered = !!(state.inBrush || state.unit?.untargetable)
     for (const mat of materials) {
       mat.emissiveIntensity = flash
       if (mat.transparent === covered) continue

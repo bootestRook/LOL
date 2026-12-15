@@ -6,7 +6,7 @@ import { cast } from '../server/abilities.js'
 import { hitKeg } from '../server/lanterns.js'
 import { inside, spellTarget } from '../shared/aim.js'
 import { manaCost, skillFor } from '../shared/data.js'
-import { blocked, clearLine } from '../shared/map.js'
+import { blocked, clearLine, map } from '../shared/map.js'
 
 function setup(spells = [4, 5]) {
   const seats = Array(10).fill(null)
@@ -87,7 +87,10 @@ test('losing the locked target cancels the walk and does not reacquire or redire
     assert.ok(x > 60)
     Object.assign(other, { x: x + 3, y: 60 })
     if (loss === 'death') sim.damage(me, foe, 5000, true)
-    if (loss === 'brush') Object.assign(foe, { x: 55, y: 54 })
+    if (loss === 'brush') {
+      const { x, y } = map.brush[12]
+      Object.assign(foe, { x, y })
+    }
     if (loss === 'fog') foe.x = 80
     if (loss === 'removed') sim.byId.delete(foe.id)
     assert.ok(!sim.visible(me.team, sim.byId.get(foe.id)), loss)
@@ -151,8 +154,9 @@ test('a new command or stun supersedes the pending chase, even during the input 
 
 test('the chase follows a route around an obstructing ridge', () => {
   const { me, foe, advance, lock } = setup()
-  me.x = 41
-  foe.x = 53
+  const mid = map.size / 2
+  Object.assign(me, { x: mid - 21, y: mid })
+  Object.assign(foe, { x: mid - 9, y: mid })
   assert.equal(clearLine(me, foe, me.r), false)
   lock(foe)
   for (let i = 0; i < 80 && !me.cd[0]; i++) {

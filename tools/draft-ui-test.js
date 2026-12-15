@@ -54,6 +54,10 @@ try {
   await page.waitForSelector('[data-bot="0"][data-field=difficulty]:has(option[value="0"]:checked)')
   await click('[data-room=bot-5]')
   await page.selectOption('[data-bot="5"][data-field=hero]', '1')
+  const enemy = page.locator('[data-bot="5"][data-field=difficulty]')
+  assert.deepEqual(await enemy.locator('option').allTextContents(), ['简单', '普通', '地狱', '假人'])
+  await enemy.selectOption({ label: '假人' })
+  await page.waitForSelector('[data-bot="5"][data-field=difficulty]:has(option[value="3"]:checked)')
   await page.selectOption('[data-bot="5"][data-field=difficulty]', { label: '地狱' })
   await page.waitForFunction(() => document.querySelector('[data-bot="5"][data-field=difficulty]').value === '2')
   await shot('lobby')
@@ -72,6 +76,8 @@ try {
   await click('[data-lane="-1"]')
   await page.selectOption('.ds-filter select', '战士')
   assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['霁锋', '烛霄', '沧律'])
+  await page.selectOption('.ds-filter select', '刺客')
+  assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['夜衡'])
   await page.selectOption('.ds-filter select', '')
   const search = page.locator('.ds-filter input')
   for (const q of ['Fy', '绯', 'fei yu', 'fyu', '射手']) {
@@ -94,6 +100,15 @@ try {
   for (const lane of [0, 1]) {
     await click(`[data-lane="${lane}"]`)
     assert.ok(await page.isVisible('button[data-hero="6"]'))
+  }
+  await click('[data-lane="-1"]')
+  for (const q of ['夜衡', 'Yh', 'ye heng', '司辰使']) {
+    await search.fill(q)
+    assert.deepEqual(await page.locator('button[data-hero]:visible strong').allTextContents(), ['夜衡'])
+  }
+  for (const lane of [0, 1]) {
+    await click(`[data-lane="${lane}"]`)
+    assert.ok(await page.isVisible('button[data-hero="7"]'))
   }
   await click('[data-lane="-1"]')
   await search.fill('xyz')
@@ -121,6 +136,15 @@ try {
   const box = await kick.boundingBox()
   const dialog = await page.locator('.dialog').boundingBox()
   assert.ok(box.y >= dialog.y && box.y + box.height <= dialog.y + dialog.height)
+  await click('.dialog [data-action=close]')
+  await click('button[data-hero="7"]')
+  await page.waitForSelector('#splash img[src="/art/7.webp"]')
+  await click('[data-details="7"]')
+  const skills = await page.locator('.spell-list b').allTextContents()
+  assert.deepEqual(skills.slice(0, 6), ['连星', '星遁', '归轨', '晷界', '引星', '天轨五斩'])
+  assert.match(await page.locator('.spell-recast small').innerText(), /Q 三段\s+5 秒内\s+无消耗/)
+  const stars = (await page.locator('.spell-list small').allTextContents()).join('\n')
+  for (const cd of ['11 → 7', '17 → 13', '13 → 9', '36 → 24']) assert.ok(stars.includes(cd + ' 秒'))
   await click('.dialog [data-action=close]')
   await page.selectOption('.ds-bottom select', '3')
   await click('button[data-hero="1"]')

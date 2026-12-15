@@ -2,9 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createOrders } from '../client/orders.js'
 import { Simulation } from '../server/simulation.js'
+import { map } from '../shared/map.js'
 
-const unit = (id, x, props) => ({ id, x, y: 60, team: 1, hp: 100, r: 0.5, ...props })
-const ground = { x: 68, y: 60 }
+const ground = { x: 68, y: 62 }
+const unit = (id, x, props) => ({ id, x, y: ground.y, team: 1, hp: 100, r: 0.5, ...props })
 
 function setup(...units) {
   const me = unit(1, 60, { team: 0, range: 5, speed: 3.4 })
@@ -12,6 +13,55 @@ function setup(...units) {
   const orders = createOrders((packet) => sent.push(packet), () => me, () => units)
   return { me, orders, update: () => orders.update(null, null, true), last: () => sent.at(-1) }
 }
+
+test('a confirmed Q dash drops the old route and strikes the champion even in a minion wave', () => {
+  const hero = unit(0, 64, { kind: 'hero' })
+  const { me, orders, update, last } = setup(unit(5, 61, { kind: 'minion' }), hero)
+  me.type = 6
+  orders.issue(ground, null, false)
+  orders.cast({ skill: 0, second: true })
+  assert.ok(last().cast.second)
+  update()
+  assert.ok(orders.destination(), 'an early Q press alone cannot cancel a walk')
+  Object.assign(me, { dashing: true, qTarget: hero.id })
+  update()
+  assert.equal(last().x, 0)
+  assert.equal(last().attack, false)
+  Object.assign(me, { dashing: false, qTarget: null })
+  orders.landStrike(hero.id)
+  update()
+  assert.equal(last().target, hero.id)
+  assert.equal(orders.destination(), null)
+  hero.x = 69
+  update()
+  assert.equal(last().x, 0, 'do not chase a displaced target')
+  assert.equal(last().attack, false, 'do not fall back to the nearby minion')
+  hero.x = 64
+  update()
+  assert.equal(last().attack, false, 'do not reacquire a target returning to range')
+})
+
+test('a dash landing never overwrites a fresh order or acquires an invalid target', () => {
+  for (const reason of ['move', 'stop', 'switch', 'kick', 'stick', 'hidden', 'dead', 'range', 'minion']) {
+    const hero = unit(0, 64, { kind: 'hero' })
+    const other = unit(5, 61)
+    const { me, orders, last } = setup(hero, other)
+    me.type = 6
+    orders.cast({ skill: 0, second: true })
+    if (reason === 'move') orders.issue(ground, null, false)
+    if (reason === 'stop') orders.stop(false, { stop: true })
+    if (reason === 'switch') orders.issue(other, other, false)
+    if (reason === 'kick') orders.cast({ skill: 2, target: hero.id })
+    if (reason === 'stick') orders.update({ x: -1, y: 0 }, null, true)
+    if (reason === 'hidden') hero.hidden = true
+    if (reason === 'dead') hero.hp = 0
+    if (reason === 'range') hero.x = 68
+    if (reason === 'minion') hero.kind = 'minion'
+    const before = last()
+    orders.landStrike(hero.id)
+    assert.equal(last(), before, reason)
+  }
+})
 
 test('right click and A-click on a unit chase that target even with a closer enemy in range', () => {
   for (const attackMove of [false, true]) {
@@ -153,12 +203,16 @@ test('a locked target can step out of range during windup, but loss of sight dro
   assert.equal(last().attack, false)
 })
 
+function brushEncounter() {
+  const { x, y } = map.brush[12]
+  const minion = unit(8, x, { kind: 'minion', y: y + 3.5 })
+  const hero = unit(2, x + 3.5, { kind: 'hero', y })
+  return { ...setup(minion, hero), minion, hero, brush: { x, y } }
+}
+
 test('walking into brush and stopping does not auto-attack a passing minion or hero', () => {
-  const brush = { x: 55, y: 54 }
-  const outside = { x: 55, y: 58 }
-  const minion = unit(8, 55, { kind: 'minion', y: 57 })
-  const hero = unit(2, 58, { kind: 'hero', y: 54 })
-  const { me, orders, update, last } = setup(minion, hero)
+  const { me, orders, update, last, minion, hero, brush } = brushEncounter()
+  const outside = { x: brush.x, y: brush.y + 4 }
   Object.assign(me, outside)
   update()
   assert.equal(last().target, minion.id)
@@ -178,11 +232,9 @@ test('walking into brush and stopping does not auto-attack a passing minion or h
 })
 
 test('in brush only explicit commands engage, and a lost lock does not start auto-attacking', () => {
-  const minion = unit(8, 55, { kind: 'minion', y: 57 })
-  const hero = unit(2, 58, { kind: 'hero', y: 54 })
-  const { me, orders, update, last } = setup(minion, hero)
-  Object.assign(me, { x: 55, y: 54 })
-  orders.issue({ x: 60, y: 54 }, null, true)
+  const { me, orders, update, last, minion, hero, brush } = brushEncounter()
+  Object.assign(me, brush)
+  orders.issue({ x: brush.x + 5, y: brush.y }, null, true)
   assert.equal(last().target, hero.id)
   orders.issue(minion, minion, false)
   assert.equal(last().target, minion.id)

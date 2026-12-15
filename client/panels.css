@@ -581,6 +581,62 @@
   outline-color: #ffe099;
   box-shadow: 0 0 0.7em #d7af5559;
 }
+.yp-trinkets {
+  flex: 1;
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.36em;
+  margin-inline: 0.75em;
+}
+.yp-trinkets strong {
+  font: 700 1em/1.2 var(--yp-type);
+  color: var(--yp-gold);
+  padding-right: 0.25em;
+}
+.yp-trinkets button {
+  display: grid;
+  grid-template-columns: 2.45em auto;
+  gap: 0.17em 0.28em;
+  align-items: center;
+  align-content: center;
+  justify-content: center;
+  height: 3.53em;
+  white-space: nowrap;
+  border: 1px solid #bbac877a;
+  background: linear-gradient(#253942, #101e2a);
+  border-radius: 0.36em;
+}
+.yp-trinkets img {
+  grid-row: span 2;
+  height: auto;
+}
+.yp-trinkets b {
+  color: var(--yp-gold);
+  font-size: max(9px, 0.8em);
+  font-weight: 500;
+}
+.yp-trinkets button:disabled {
+  color: #b8cad3;
+  border-color: #8fa8b646;
+  background: #08121c;
+}
+.yp-trinkets button:disabled b {
+  color: inherit;
+}
+.yp-trinkets button:disabled img {
+  filter: grayscale(0.8);
+  opacity: 0.65;
+}
+.yp-trinkets button[aria-pressed='true'] {
+  color: var(--yp-blue);
+  border-color: #7fdacfaa;
+  background: linear-gradient(#214242, #102a33);
+}
+.yp-trinkets button[aria-pressed='true'] img {
+  filter: none;
+  opacity: 1;
+}
 .yp-bag [role='switch'] {
   font-size: max(11px, 1.06em);
   display: flex;
@@ -1020,6 +1076,13 @@
     font-size: 9px;
   }
 }
+@media (aspect-ratio > 1/1) and (min-width: 550px) and (max-width: 780px),
+  (min-width: 550px) and (max-height: 385px) {
+  .yp-bag .yp-slots {
+    width: 21em;
+    gap: 0.32em;
+  }
+}
 @media (max-aspect-ratio: 1/1), (max-width: 549px) {
   .yp-market {
     grid-template-columns: minmax(0, 1fr);
@@ -1056,6 +1119,17 @@
   }
   .yp-bag {
     padding: 0;
+    flex-wrap: wrap;
+    row-gap: 0.75em;
+  }
+  .yp-trinkets {
+    flex-basis: 100%;
+    order: -1;
+    margin-inline: 0;
+  }
+  .yp-trinkets button {
+    height: max(40px, 3.75em);
+    font-size: 1.1em;
   }
   .yp-bag .yp-slots {
     width: 59%;

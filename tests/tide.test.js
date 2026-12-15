@@ -4,18 +4,20 @@ import { Simulation } from '../server/simulation.js'
 import { cast } from '../server/abilities.js'
 import { blocked, clearLine, map } from '../shared/map.js'
 import { manaCost, skillFor } from '../shared/data.js'
+import { castDuration } from '../client/effects/casts.js'
 
-function match() {
+function match(level = 1) {
   const seats = Array(10).fill(null)
   for (const [id, hero] of [[0, 6], [1, 1], [5, 0], [6, 1]]) seats[id] = { hero, bot: false }
   const sim = new Simulation(seats)
   const [h, ally, foe, other] = sim.heroes
+  while (h.level < level) sim.gainXp(h, h.nextXp - h.xp)
   Object.assign(h, { x: 60, y: 60, ranks: [1, 1, 0, 1] })
   const step = (frames = 1) => {
     for (let i = 0; i < frames; i++) sim.tick()
   }
   const minion = (team, x) => sim.add({
-    kind: 'minion', type: 'melee', team, x, y: 60, r: 0.4, hp: 650, stun: 10,
+    kind: 'minion', type: 'melee', lane: 1, team, x, y: 60, r: 0.4, hp: 650, stun: 10,
   })
   return { sim, h, ally, foe, other, step, minion }
 }
@@ -39,23 +41,49 @@ test('energy stays at 200 capacity and 10 per second after levels, mana items an
   assert.equal(h.mana, 0)
 })
 
-test('each cast refreshes two faster attacks, with separate first and second energy returns', () => {
-  for (const [level, first] of [[1, 20], [6, 20], [7, 30], [12, 30], [13, 40]]) {
-    const { sim, h, foe, step } = match()
-    Object.assign(h, { level, mana: 100 })
+test('normal attacks land after the level-specific windup and stay within one tick of the sustained rate', () => {
+  for (const [level, rate, windup] of [[1, 0.651, 0.3], [6, 0.7281435, 0.25]]) {
+    const { sim, h, foe, step } = match(level)
     Object.assign(foe, { x: 62, y: 60 })
-    assert.ok(cast(sim, h, 3))
-    assert.equal(h.flurry, 2)
+    assert.ok(Math.abs(1 / h.interval - rate) < 1e-7)
     sim.input(h.id, { attack: true, target: foe.id })
     const hits = []
-    for (let frame = 1; frame <= 40; frame++) {
+    for (let frame = 1; frame <= 300 && hits.length < 10; frame++) {
+      step()
+      if (sim.events.some(e => e.kind === 'attack' && e.src === h.id)) hits.push(frame)
+    }
+    assert.equal(hits.length, 10)
+    assert.equal(hits[0], 1 + windup * 20)
+    hits.forEach((frame, i) => assert.ok(Math.abs(frame - hits[0] - i * 20 / rate) < 1))
+  }
+})
+
+test('each cast refreshes two faster attacks, with separate first and second energy returns', () => {
+  for (const [level, first] of [[1, 20], [6, 20], [7, 30], [12, 30], [13, 40]]) {
+    const { sim, h, foe, step } = match(level)
+    h.mana = 100
+    Object.assign(foe, { x: 62, y: 60 })
+    const normal = h.interval
+    assert.ok(cast(sim, h, 3))
+    assert.equal(h.mana, 50)
+    assert.equal(h.flurry, 2)
+    const boosted = h.interval
+    if (level === 6) assert.ok(Math.abs(1 / boosted - 0.9885435) < 1e-7)
+    sim.input(h.id, { attack: true, target: foe.id })
+    const hits = []
+    for (let frame = 1; frame <= 60 && hits.length < 3; frame++) {
       step()
       if (sim.events.some(e => e.kind === 'attack' && e.src === h.id))
         hits.push({ frame, energy: h.mana - 0.5 * frame, stacks: h.flurry })
     }
     assert.deepEqual(hits.map(e => [e.energy, e.stacks]), [[50 + first, 1], [50 + first * 1.5, 0], [50 + first * 1.5, 0]])
-    assert.ok(hits[1].frame - hits[0].frame < 18)
+    if (level <= 6) assert.equal(hits[0].frame, 1 + 0.2 * 20)
+    assert.equal(hits[1].frame - hits[0].frame, Math.ceil(boosted * 20))
+    assert.ok(hits[1].frame - hits[0].frame < hits[2].frame - hits[1].frame)
+    assert.equal(h.interval, normal)
+    const energy = h.mana
     assert.ok(cast(sim, h, 3))
+    assert.equal(h.mana, energy - 25)
     assert.equal(h.flurry, 2)
     sim.input(h.id, { stop: true })
     step(60)
@@ -63,15 +91,37 @@ test('each cast refreshes two faster attacks, with separate first and second ene
   }
 })
 
+test('Q preserves the windup and range, and the client trail ends with the faster projectile', () => {
+  const { sim, h, step } = match()
+  const q = skillFor(h, 0)
+  assert.equal(q.windup, .25)
+  assert.equal(q.range, 9.6)
+  assert.equal(q.projectileSpeed, 21.6)
+  assert.ok(cast(sim, h, 0, 1, 0))
+  const event = sim.events.find(e => e.kind === 'cast')
+  assert.ok(Math.abs(castDuration(event) - (.25 + 9.6 / 21.6)) < 1e-7)
+  assert.ok(Math.abs(castDuration({ ...event, tx: 62.16 }) - .35) < 1e-7)
+  step(4)
+  assert.ok(!h._wave)
+  step()
+  assert.equal(h._wave.x, h.x)
+  step(8)
+  assert.ok(Math.abs(h._wave.left - .96) < 1e-7)
+  step()
+  assert.equal(h._wave, null)
+})
+
 test('Q travels after windup, hits only the first blocker and loses its recast when that unit dies', () => {
   const { sim, h, foe, step, minion } = match()
   Object.assign(foe, { x: 68, y: 60 })
+  const q = skillFor(h, 0)
   assert.ok(cast(sim, h, 0, 1, 0))
   step(6)
   const creep = minion(1, 66)
-  step(4)
+  const contactAt = q.windup + (creep.x - h.x - creep.r - q.radius) / q.projectileSpeed
+  step(Math.ceil(contactAt * 20) - sim.frame - 1)
   assert.equal(creep.hp, creep.maxHp)
-  step(5)
+  step()
   assert.equal(creep.maxHp - creep.hp, 60)
   assert.equal(foe.hp, foe.maxHp)
   assert.equal(h.qTarget, creep.id)
@@ -97,26 +147,63 @@ test('Q2 needs its marked enemy in range, tracks movement and scales with health
   assert.ok(cast(sim, h, 0))
   assert.equal(h.mana, 135)
   step(3)
-  assert.ok(h.x > 60 && h.x < 68)
+  assert.ok(Math.abs(h.x - 60 - (16.2 + h.speed) * .15) < 1e-7)
+  assert.equal(sim.snapshot(0).units.find(u => u.id === h.id).qTarget, foe.id)
   Object.assign(foe, { y: 57, hp: foe.maxHp / 2 })
   step(15)
+  assert.equal(h.qTarget, null)
   assert.ok(Math.hypot(h.x - foe.x, h.y - foe.y) < 1.5)
   assert.equal(foe.maxHp / 2 - foe.hp, Math.round(105 * 1.5))
   assert.ok(Math.abs(h.cd[0] - (10 - sim.time)) < 1e-6)
 })
 
+test('Q2 emits one impact at the moving target on the damage frame, never on an interrupted dash', () => {
+  for (const outcome of ['hit', 'lethal', 'target dies', 'flash away']) {
+    const { sim, h, ally, foe, step } = match()
+    Object.assign(foe, { x: 68, y: 60 })
+    assert.ok(cast(sim, h, 0, 1, 0))
+    step(20)
+    assert.ok(cast(sim, h, 0))
+    const impact = e => e.kind === 'tideHit' && e.skill === 0 && e.second
+    assert.ok(!sim.events.some(impact))
+    let count = 0
+    for (let frame = 0; frame < 12; frame++) {
+      if (frame === 2) {
+        assert.ok(h._dash)
+        foe.y = 57
+        if (outcome === 'lethal') foe.hp = 1
+        if (outcome === 'target dies') sim.damage(ally, foe, foe.hp)
+        if (outcome === 'flash away') assert.ok(cast(sim, h, 4, -1, 0))
+      }
+      step()
+      const events = sim.snapshot(h.team).events
+      const hits = events.filter(impact)
+      const damage = events.find(e => e.kind === 'damage' && e.src === h.id && e.target === foe.id)
+      assert.equal(hits.length, damage ? 1 : 0)
+      if (!damage) continue
+      count++
+      const [hit] = hits
+      assert.deepEqual([hit.src, hit.target, hit.x, hit.y, hit.angle], [h.id, foe.id, 68, 57, h.angle])
+      assert.ok(!h._dash)
+    }
+    assert.equal(count, outcome === 'hit' || outcome === 'lethal' ? 1 : 0)
+    if (outcome === 'lethal') assert.equal(foe.hp, 0)
+  }
+})
+
 test('blind Q and E reveal only their victims as they move in brush, for three and four seconds', () => {
   for (const skill of [0, 1]) {
     const { sim, h, foe, other, step } = match()
-    Object.assign(h, { x: 58, y: 54 })
-    Object.assign(foe, { x: 55, y: 54 })
-    Object.assign(other, { x: 52.5, y: 56.5 })
+    const { x, y } = map.brush[12]
+    Object.assign(h, { x: x + 3.5, y })
+    Object.assign(foe, { x, y })
+    Object.assign(other, { x: x - 2.5, y: y + 2.5 })
     assert.equal(sim.visible(0, foe), false)
     assert.ok(cast(sim, h, skill, -1, 0))
     for (let i = 0; i < 15 && !sim.visible(0, foe); i++) step()
     assert.equal(sim.visible(0, foe), true)
     assert.ok(sim.snapshot(0).events.some(e => e.kind === 'damage' && e.target === foe.id))
-    Object.assign(foe, { x: 53.5, y: 55.5 })
+    Object.assign(foe, { x: x - 1.5, y: y + 1.5 })
     step((skill === 0 ? 60 : 80) - 2)
     const view = sim.snapshot(0).units
     assert.equal(view.find(u => u.id === foe.id).hidden, false)
@@ -145,8 +232,9 @@ test('missing Q and E gives the attack buff but no recast, even when an enemy ar
 
 test('same-tick ward and W cross a ridge, grant a personal shield and allow W2 in flight', () => {
   const { sim, h, step } = match()
-  Object.assign(h, { x: 55, y: 69 })
-  const point = { x: 60, y: 69 }
+  Object.assign(h, { x: 57.5, y: 69.5 })
+  const point = { x: h.x + 5, y: h.y }
+  assert.ok(!blocked(h.x, h.y) && !blocked(point.x, point.y))
   assert.equal(clearLine(h, point), false)
   sim.input(h.id, { ward: point })
   sim.input(h.id, { cast: { skill: 3, target: -1 - h.id, ground: point } })

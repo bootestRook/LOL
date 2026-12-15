@@ -1,4 +1,4 @@
-/* Brass and blue stone. The plate, button grid and SVG engraving share a 76.4 × 14.4 em frame. */
+/* Brass and blue stone. The plate, button grid and SVG engraving share an 80.8 × 14.4 em frame. */
 #hud {
   --bronze: linear-gradient(153deg, #795c3f, #ffebb3 22%, #986d37 54%, #5f4d3a 72%, #e4cc92);
   --ink: #020d16;
@@ -38,8 +38,8 @@
   position: absolute;
   bottom: 0;
   left: 50%;
-  margin-left: -38.2em;
-  width: 76.4em;
+  margin-left: -40.4em;
+  width: 80.8em;
   height: 14.4em;
 }
 #hud .hud-deck > * {
@@ -284,7 +284,7 @@
   border-color: #c6ffb2;
   box-shadow: 0 0 0.9em 0.16em #69ffae;
 }
-#hud :is(#charges, #flurry) {
+#hud :is(#charges, #flurry, #stars) {
   position: absolute;
   display: grid;
   place-items: center;
@@ -308,6 +308,31 @@
   background:
     linear-gradient(#123644, #091721) padding-box,
     conic-gradient(#8efff4 var(--charged), #375666 0) border-box;
+}
+#hud #stars {
+  color: #f7f1ff;
+  background:
+    linear-gradient(#40255e, #140f29) padding-box,
+    conic-gradient(#dfbaff var(--charged), #544461 0) border-box;
+}
+#hud .hud-R .sealed img {
+  filter: saturate(.47) brightness(.42);
+}
+#hud .hud-R .sealed:not(.waiting) span {
+  color: #e7d6ff;
+  font-size: 1.57em;
+}
+#hud .hud-slot .orb.aligned {
+  border-color: #ffedab;
+  box-shadow: 0 0 0 .16em #915ced, 0 0 1.2em .26em #bf88ff;
+}
+#hud .hud-slot .orb.empowered,
+#hud #attack.empowered {
+  border: .34em solid transparent;
+  background:
+    linear-gradient(#331a51, #0f0925) padding-box,
+    conic-gradient(#e1bbff var(--empower), #483460 0) border-box;
+  box-shadow: 0 0 0 1px var(--ink), 0 0 .84em #bd7bff;
 }
 #hud .hud-slot .orb.recast {
   border: 0.34em solid transparent;
@@ -467,10 +492,42 @@
   position: absolute;
   inset: 0;
 }
+#hud #ward {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.35em;
+  width: 3.84em;
+  height: 6.82em;
+  left: 75.6em;
+  top: 2.6em;
+  border: 1px solid var(--edge);
+  background: linear-gradient(#223a45, #05131f);
+  border-radius: 0.5em;
+}
+#hud #ward img {
+  position: static;
+  width: 92%;
+  height: auto;
+  pointer-events: none;
+}
+#hud #ward kbd {
+  position: relative;
+  inset: auto;
+  color: var(--cream);
+}
+#hud #ward.waiting span {
+  font-size: 1.62em;
+  padding-bottom: 1.25em;
+}
+#hud #ward:hover,
+#hud #ward.held {
+  border-color: var(--aqua);
+}
 #hud #shop {
   top: 10em;
   left: 64.6em;
-  width: 10.5em;
+  width: 14.85em;
   height: 3.25em;
   display: flex;
   justify-content: center;
@@ -659,32 +716,6 @@
 #hud [data-signal='group'] {
   color: #6de8ff;
 }
-#hud #signals #ward {
-  position: relative;
-  width: 4.15em;
-  margin-block: 0.65em 0.2em;
-  border-radius: 35% 0 0 35%;
-  background:
-    radial-gradient(circle at center, #118267, #061827 76%) padding-box,
-    var(--bronze) border-box;
-}
-#hud #signals #ward svg {
-  width: 85%;
-  height: 85%;
-  pointer-events: none;
-}
-@media (pointer: fine) {
-  #hud #signals #ward.waiting span {
-    padding-bottom: 0.42em;
-  }
-}
-#hud #signals #ward.waiting svg {
-  filter: saturate(0.45) brightness(0.68);
-}
-#hud #signals #ward:hover,
-#hud #signals #ward.held {
-  border-color: var(--aqua);
-}
 #hud #signals #cameraLock {
   color: #9fadb8;
 }
@@ -716,6 +747,24 @@
 #hud #scores {
   height: 4.1em;
   gap: 1.6em;
+}
+#hud #placeDummy,
+#hud #refill {
+  height: 2.6em;
+  font-size: 1.48em;
+  color: #f1d99c;
+}
+#hud #refill:disabled {
+  opacity: 0.5;
+}
+#hud #placeDummy[aria-pressed='true'] {
+  color: #80fff1;
+  box-shadow: inset 0 -2px currentColor;
+}
+#hud #placeDummy kbd {
+  position: static;
+  font: inherit;
+  color: #fefaf0;
 }
 #hud #ribbon svg {
   width: 1.7em;
@@ -866,12 +915,12 @@
   color: #94d4f8;
   font-size: 0.91em;
 }
-@media (max-width: 1030px) and (pointer: fine) {
+@media (max-width: 1140px) and (pointer: fine) {
   #hud {
     font-size: min(0.74vw, 1.25dvh);
   }
   #hud .hud-deck {
-    margin-left: -40.4em;
+    margin-left: -42.6em;
   }
   #hud .hud-map {
     --mini: min(17vw, 26dvh);
@@ -885,7 +934,7 @@
     font-size: 1.2vw;
   }
   #hud .hud-deck {
-    margin-left: -38.2em;
+    margin-left: -40.4em;
   }
   #hud .hud-map {
     --mini: 24vw;
@@ -978,15 +1027,6 @@
     background: linear-gradient(#244154bd, #03101bcf);
     border: 1px solid #9aabac;
   }
-  #hud #signals #ward {
-    position: fixed;
-    bottom: calc(var(--pad-b) + 1.29 * var(--orb));
-    right: calc(var(--pad-r) + 6.66 * var(--orb));
-    margin: 0;
-    border: 0.2em solid #eed093;
-    border-radius: 50%;
-    width: calc(0.75 * var(--orb));
-  }
   #hud #heroBrief {
     width: calc(0.76 * var(--orb));
     left: var(--hero-x);
@@ -1003,6 +1043,17 @@
   #hud #charges {
     font-size: calc(0.29 * var(--orb));
     right: -0.12em;
+  }
+  #hud #stars {
+    font-size: calc(0.26 * var(--orb));
+  }
+  #hud .hud-deck:has(#stars) .hud-Q .recast kbd {
+    display: block;
+    left: auto;
+    right: 0;
+    bottom: -.3em;
+    border-radius: .4em;
+    font-size: calc(.25 * var(--orb));
   }
   #hud #lv {
     font-size: 1.18em;
@@ -1096,6 +1147,7 @@
     border-color: var(--aqua);
   }
   #hud .hud-slot,
+  #hud #ward,
   #hud #recall,
   #hud #attack,
   #hud #tower,
@@ -1109,6 +1161,7 @@
     bottom: calc(var(--pad-b) + var(--orb) * var(--bottom));
   }
   #hud .orb,
+  #hud #ward,
   #hud #attack,
   #hud #tower,
   #hud #minion,
@@ -1189,6 +1242,15 @@
     --bottom: 0.13;
     --size: 0.75;
     border-color: #b2edf8;
+  }
+  #hud #ward {
+    --right: 6.66;
+    --bottom: 1.29;
+    --size: 0.75;
+  }
+  #hud #ward.waiting span {
+    font-size: calc(0.32 * var(--orb));
+    padding: 0;
   }
   #hud [data-learn] {
     margin: 0;
@@ -1279,7 +1341,8 @@
     width: 44%;
   }
   #hud #stick {
-    top: 55%;
+    /* Keep the resting stick below the trinket on tall phones. */
+    top: max(55%, calc(100% - var(--pad-b) - 2.55 * var(--orb)));
     left: 40%;
   }
   #hud #friends {
@@ -1312,9 +1375,9 @@
     --right: 4.68;
     --bottom: 4.13;
   }
-  #hud #signals #ward {
-    bottom: calc(var(--pad-b) + 4.13 * var(--orb));
-    right: calc(var(--pad-r) + 6.88 * var(--orb));
+  #hud #ward {
+    --right: 6.88;
+    --bottom: 4.13;
   }
   #hud #recall {
     --right: 5.78;

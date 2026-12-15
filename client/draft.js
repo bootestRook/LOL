@@ -32,6 +32,7 @@ const aliases = [
   '青萝 春山花灵 qingluo ql 辅助 fuzhu fz',
   '烛霄 天灯匠 zhuxiao zx 战士 zhanshi zs',
   '沧律 踏潮客 canglv canglü canglu cl 战士 zhanshi zs',
+  '夜衡 司辰使 yeheng yh 刺客 cike ck',
 ]
 const laneAliases = ['上单 shanglu top', '野区 daye jg', '中单 zhonglu mid', '下路 xialu bot', '游走 fuzhu sup']
 const searchTerms = heroes.map((h, i) => [

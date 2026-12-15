@@ -108,10 +108,30 @@ const samples = {
       (sin(6870 * t) * 0.26 + sin(11850 * t) * 0.17 + sin(17470 * t) * 0.14) * exp(-8 * t) +
       (air * 0.8 + sin(1080 * t) * 0.25) * exp(-32 * t),
   ],
+  // A thin crystalline attack with a trailing pair of slightly detuned partials.
+  prism: [
+    0.66,
+    (t, air, low) => {
+      const p = tau * 587.33 * t + 2.6 * exp(-70 * t)
+      return (0.46 * sin(p) + 0.23 * sin(2.01 * p) + 0.17 * sin(2.04 * p)) * exp(-7 * t) +
+        (air * 0.47 + 0.22 * sin(5.71 * p)) * exp(-36 * t) +
+        (air * 0.45 + low) * min(1, t * 25) * exp(-14 * t)
+    },
+  ],
   hit: [
     0.22,
     (t, air, low) =>
       sin(882 * t - 8 * exp(-60 * t)) * 0.63 * exp(-24 * t) + (air * 0.69 + low) * exp(-36 * t),
+  ],
+  // A tight palm slap above a short descending thump. The normal damage
+  // cue still supplies the victim's side of the impact.
+  thump: [
+    0.18,
+    (t, air, low) => {
+      const p = tau * (82 * t + 2.45 * (1 - exp(-68 * t)))
+      return 0.76 * sin(p) * exp(-22 * t) + 0.26 * sin(1.87 * p) * exp(-42 * t) +
+        (air * 0.65 + low * 1.25) * exp(-83 * t)
+    },
   ],
   crash: [
     1.2,
@@ -340,9 +360,12 @@ const basics = [
     ['blade', 1, 0.21, 0.04],
   ],
   [
-    ['rush', 8, 0.21],
-    ['wood', -9, 0.19],
-    ['drop', -5, 0.11, 0.035],
+    ['thump', 0, 0.44],
+    ['rush', 11, 0.12],
+  ],
+  [
+    ['rush', 5, 0.26],
+    ['blade', -5, 0.18, 0.04],
   ],
 ]
 
@@ -536,6 +559,37 @@ const skills = [
       ['chime', -5, 0.2, 0.08, 0, true],
     ],
   ],
+  // 夜衡 — each stroke of the ultimate lands on a note of the rising scale.
+  [
+    [
+      ['rush', 5, 0.43],
+      ['blade', 0, 0.23, 0.04, 0, true],
+      ['prism', 7, 0.18, 0.07, 0, true],
+    ],
+    [
+      ['prism', 4, 0.2],
+      ['prism', 12, 0.16, 0.07],
+    ],
+    [
+      ...[-5, 0, 2, 4, 7].map((pitch, i) => [
+        'prism', pitch, 0.31, i * 0.2, i % 2 ? -0.28 : 0.28, true,
+      ]),
+      ['drum', -2, 0.44, 0.8],
+      ['blade', -7, 0.34, 0.8, 0, true],
+    ],
+    [
+      ['rush', -3, 0.39, 0, -0.34],
+      ['rush', 1, 0.32, 0.12, 0.34],
+      ['bell', 7, 0.23, 0.03],
+      ['prism', 0, 0.2, 0.11],
+    ],
+  ],
+]
+
+const starReturn = [
+  ['rush', 10, 0.34],
+  ['prism', 7, 0.18],
+  ['prism', -5, 0.24, 0.08, 0, true],
 ]
 
 const tideRecasts = {
@@ -548,6 +602,12 @@ const tideHits = {
   1: [['drum', 4, 0.48], ['surf', -4, 0.46], ['drop', -5, 0.17, 0.06]],
   2: [['hit', -6, 0.47], ['drum', 1, 0.43], ['surf', -9, 0.57], ['bell', 7, 0.19, 0.05]],
 }
+const tideLanding = [
+  ['thump', -3, 0.36],
+  ['surf', 14, 0.44],
+  ['drop', -2, 0.15, 0.024],
+  ['drop', 6, 0.11, 0.054],
+]
 
 export class Sound {
   constructor(voiceLines = {}) {
@@ -802,14 +862,15 @@ export class Sound {
         this.voice('blade', -8, vol * 0.26, now, pan)
         break
       case 'tideHit':
-        this.cue(tideHits[e.skill], vol, pan)
+        this.cue(e.skill === 0 && e.second ? tideLanding : tideHits[e.skill], vol, pan)
         break
       case 'cast': {
         if (distant && !this.gate('otherCast', 0.085)) return
         if (e.spell === 'heal' && !distant) this.gate('heal', 0.62)
         const targetPan = min(0.8, max(-0.8, ((e.tx ?? e.x) - me.x) / 13))
-        const kit = e.type === 6 && e.second ? tideRecasts : skills[e.type]
-        this.cue(e.spell ? summoners[e.spell] : kit[e.skill], vol, pan, 0, targetPan)
+        const cue = e.spell ? summoners[e.spell] : !e.second ? skills[e.type][e.skill]
+          : e.type === 7 ? starReturn : tideRecasts[e.skill]
+        this.cue(cue, vol, pan, 0, targetPan)
         break
       }
       case 'attack': {
@@ -818,6 +879,7 @@ export class Sound {
         if (source?.kind === 'hero') {
           if (distant && !this.gate('otherAttack', 0.09)) return
           this.cue(basics[e.type], vol, pan, random() * 0.85)
+          if (e.empowered) this.voice('prism', -5, vol * 0.29, now, pan)
         } else if (source?.kind === 'tower' || source?.kind === 'core') {
           this.cue(
             [

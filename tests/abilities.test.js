@@ -25,7 +25,21 @@ function duel(type) {
 
 // Aim at the opponent two metres away, or self-cast an ally-only spell.
 function castFirst(sim, hero, index) {
+  if (hero.type === 7 && index === 2 && !hero.cd[index]) {
+    for (let i = 0; i < 6; i++) passive(sim, hero, sim.heroes[5])
+  }
   return cast(sim, hero, index, heroes[hero.type].skills[index].target === 'ally' ? 0 : 2, 0)
+}
+
+// 夜衡's two free Q follow-ups precede the main cooldown.
+function finishStarDash(sim, hero) {
+  for (const returning of [false, true]) {
+    assert.equal(hero.returning, returning)
+    assert.equal(hero.recast[0], 5)
+    assert.equal(manaCost(hero, 0), 0)
+    assert.ok(cast(sim, hero, 0, 2, 0))
+  }
+  assert.deepEqual([hero.x, hero.y, hero.recast[0]], [60, 60, 0])
 }
 
 test('opening attacks and QWER costs preserve attack cadence, health and resource pools', () => {
@@ -37,7 +51,8 @@ test('opening attacks and QWER costs preserve attack cadence, health and resourc
     [1510, 350, 62, 1.05, [60, 60, 65, 100], [12, 13, 14, 120]],
     [1060, 420, 54, 1.02, [60, 65, 75, 100], [12, 14, 10, 120]],
     [1120, 280, 64, 0.95, [50, 60, 0, 100], [4.5, 22, 17, 160]],
-    [1160, 200, 66, 0.9, [50, 50, 50, 0], [10, 8, 8, 110]],
+    [1160, 200, 66, 1 / 0.651, [50, 50, 50, 0], [10, 8, 8, 110]],
+    [1060, 340, 66, 0.86, [50, 65, 35, 90], [11, 17, 13, 36]],
   ]
   const sim = new Simulation(heroes.map((_, hero) => ({ hero, bot: false })))
   for (const h of sim.heroes) {
@@ -69,6 +84,7 @@ test('skill ranks determine cooldowns, recharge and mana before cooldown reducti
         const cost = type === 5 && i === 0 ? 55 - 5 * rank : type === 5 && i === 3 ? 50 + 10 * rank : skill.mana
         assert.equal(manaCost(hero, i), cost, skill.name)
         assert.ok(castFirst(sim, hero, i), skill.name)
+        if (type === 7 && i === 0) finishStarDash(sim, hero)
         if (type === 6 && i === 3) {
           assert.equal(hero.cd[i], 0)
           assert.equal(hero.recast[i], 3)
@@ -96,6 +112,7 @@ test('first-rank spells at base stats include every hit, shield and heal', () =>
     [70, 0, 55, 4 * 35],
     [74, 0, 0, 12 * 40],
     [60, 0, Math.round(35 + 0.9 * 66), 150],
+    [55, 45, 0, 5 * Math.round(40 + 0.38 * 17)],
   ]
   const shields = { '0E': 65, '2W': 65, '3E': 83, '4W': 60, '6W': 60 }
   const heals = { '3W': 21, '4E': 65, '4R': 4 * 50, '5W': 178 }
@@ -133,8 +150,8 @@ test('each build can be completed in six unique purchases', () => {
   }
 })
 
-test('all 28 hero abilities and D/F spend resources once per cast and have an effect', () => {
-  assert.equal(heroes.length, 7)
+test('all 32 hero abilities and D/F spend resources once per cast and have an effect', () => {
+  assert.equal(heroes.length, 8)
   assert.equal(skillOrder.map((i) => skillKeys[i]).join(''), 'QWERDF')
   for (const [type, def] of heroes.entries()) {
     assert.equal(def.skills.length, 6)
@@ -152,8 +169,10 @@ test('all 28 hero abilities and D/F spend resources once per cast and have an ef
       const { x, y, tx, ty, src, skill: index } = events[0]
       assert.deepEqual([x, y, src, index], [60, 60, hero.id, i])
       assert.ok(Math.hypot(tx - x, ty - y) <= skill.range + 1e-8, skill.name)
-      // 借渡 uniquely opens 归元 immediately, before either a hit or a simulation tick.
+      // Finish spells with immediate follow-ups before checking their cooldown.
       const selfShield = type === 6 && i === 3
+      const dash = type === 7 && i === 0
+      if (dash) finishStarDash(sim, hero)
       if (selfShield) {
         assert.equal(manaCost(hero, i), 25)
         assert.equal(cast(sim, hero, i), true)
@@ -162,7 +181,7 @@ test('all 28 hero abilities and D/F spend resources once per cast and have an ef
       assert.equal(castFirst(sim, hero, i), false, skill.name)
       assert.equal(preview, skill.charges ? hero.recharge : hero.cd[i])
       assert.equal(hero.mana, before - skill.mana - (selfShield ? 25 : 0))
-      assert.equal(sim.events.filter((e) => e.kind === 'cast').length, selfShield ? 2 : 1)
+      assert.equal(sim.events.filter((e) => e.kind === 'cast').length, dash ? 3 : selfShield ? 2 : 1)
       if (i === 4) assert.equal(hero.x, 62)
       if (i === 5) assert.ok(hero.speed > def.speed)
       if (i >= 4) continue
@@ -172,7 +191,10 @@ test('all 28 hero abilities and D/F spend resources once per cast and have an ef
         assert.equal(hero.charges, 2)
         assert.equal(sim.units.filter((u) => u.kind === 'keg' && u.owner === hero.id).length, 1)
       } else if (type === 5 && i === 3) assert.equal(hero.stun, 0)
-      else assert.ok(foe.hp < foe.maxHp, skill.name)
+      else if (type === 7 && i === 1) {
+        assert.ok(hero.empower > 0)
+        assert.equal(hero.range, 4.2)
+      } else assert.ok(foe.hp < foe.maxHp, skill.name)
     }
   }
 })
@@ -244,7 +266,9 @@ test('additional ranks increase damage, shielding and healing', () => {
 
 test('smart aim ignores enemies in brush, but manual ground targeting can hit them', () => {
   const { sim, hero, foe, advance } = duel(2)
-  Object.assign(foe, { x: 55, y: 55 })
+  const { x, y } = map.brush[12]
+  Object.assign(hero, { x: x + 5, y: y + 5 })
+  Object.assign(foe, { x, y })
   assert.equal(sim.visible(hero.team, foe), false)
   cast(sim, hero, 0)
   assert.ok(sim.events[0].tx > hero.x)
@@ -298,22 +322,22 @@ test('W second hit is avoidable and delayed explosion is anchored at cast', () =
 
 test('dash stops at the cliff, guardian can leap over it, never land inside', () => {
   const { sim, hero } = duel(3)
-  const reset = () => Object.assign(hero, { x: 35, y: 72, cd: [0, 0, 0, 0, 0, 0] })
-  assert.ok(blocked(38, 72))
+  const reset = () => Object.assign(hero, { x: 44.5, y: 91.5, cd: [0, 0, 0, 0, 0, 0] })
+  assert.ok(blocked(47.5, 91.5))
   cast(sim, reset(), 0, 6, 0)
-  assert.ok(hero.x < 38 && !blocked(hero.x, hero.y))
+  assert.ok(hero.x < 47.5 && !blocked(hero.x, hero.y))
   cast(sim, reset(), 2, 6, 0)
-  assert.equal(hero.x, 41)
+  assert.equal(hero.x, 50.5)
   cast(sim, reset(), 2, 3, 0)
-  assert.ok(hero.x < 38 && !blocked(hero.x, hero.y))
+  assert.ok(hero.x < 47.5 && !blocked(hero.x, hero.y))
 })
 
 test('blink crosses a thin cliff to a valid location at most four metres away', () => {
   const { sim, hero } = duel(3)
-  Object.assign(hero, { x: 36, y: 74, mana: 0, level: 1, ranks: [0, 0, 0, 0] })
-  assert.ok(!clearLine(hero, { x: 40, y: 74 }))
+  Object.assign(hero, { x: 45.5, y: 92.75, mana: 0, level: 1, ranks: [0, 0, 0, 0] })
+  assert.ok(!clearLine(hero, { x: 49.5, y: 92.75 }))
   assert.ok(cast(sim, hero, 4, 10, 0))
-  assert.deepEqual([hero.x, hero.y, hero.cd[4]], [40, 74, 115])
+  assert.deepEqual([hero.x, hero.y, hero.cd[4]], [49.5, 92.75, 115])
   assert.ok(!blocked(hero.x, hero.y))
 })
 
@@ -423,6 +447,15 @@ test('hero-specific passives trigger only on the correct attacks', () => {
       for (const expected of [70, 80, 80]) {
         passive(sim, hero, foe)
         assert.equal(hero.mana, expected)
+      }
+    } else if (type === 7) {
+      const atk = hero.atk
+      passive(sim, hero, sim.cores[1])
+      assert.equal(hero.stars, 0)
+      for (let n = 1; n <= 6; n++) {
+        passive(sim, hero, foe)
+        assert.equal(hero.stars, n)
+        assert.equal(hero.atk, atk + (n === 6 ? 11 + hero.level : 0))
       }
     } else {
       for (let n = 0; n < 2; n++) passive(sim, hero, foe)

@@ -1,22 +1,20 @@
 import * as T from 'three'
 import { createStage } from './stage.js'
-import { inside, smartAim, spellTarget, destination, kickLanding } from '../shared/aim.js'
+import { inside, smartAim, spellTarget, destination, kickLanding, structure } from '../shared/aim.js'
 import { brushAt, map } from '../shared/map.js'
 import { castTime, heroes, skillFor } from '../shared/data.js'
 import { createUnit } from './units.js'
 import { createHero } from './heroes.js'
+import { actionProgress, contact } from './models/motion.js'
 import { createEffects } from './fx.js'
 import { createFog } from './fog.js'
 import { createLanterns } from './wards.js'
-import { ward, wardLocation } from '../shared/vision.js'
+import { farLocation, trinkets, wardLocation } from '../shared/vision.js'
 import { createLabels } from './labels.js'
 import { createCamera } from './camera.js'
 import { playerMotion } from './player-motion.js'
 
 const clamp = (v, l, h) => Math.max(l, Math.min(h, v))
-const fixed = (u) => u.kind === 'tower' || u.kind === 'core'
-// Contact keyframe in models/motion.js, shared by the swing and its recovery.
-const contact = 0.372
 
 function indicators(scene, actors) {
   const draw = new T.Group()
@@ -96,13 +94,16 @@ function indicators(scene, actors) {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let lastClick, clickAt, flashTarget
   const attackArea = disc(0, 0.99, 0x50e8ff, 0.12)
+  const attackLine = new T.Mesh(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    basic({ color: 0xb2f9ff, opacity: 0.85 }))
+  draw.add(attackLine)
   const radius = disc(0.992, 1, 0x90edff, 0.96)
-  const reach = disc(0.995, 1, 0x85ffce, 0.63)
+  const reach = disc(0.99, 1, 0x85ffce, 0.82)
+  const farRange = disc(0.998, 1, 0x78dfff, 0.7)
+  const landing = disc(0.86, 1, 0x85ffce, 0.98)
+  // A distant reveal can be centred on a ridge or in dense foliage.
+  for (const obj of [reach, farRange, landing]) obj.material.depthTest = false
   const jumpRange = disc(0.991, 1, 0xffde83, 0.86)
-  const tideRim = disc(0.83, 1, 0x053e60, 0.85)
-  const tideMark = disc(0.86, 0.97, 0x68fffb, 1)
-  tideMark.rotation.y = Math.PI / 2
-  tideMark.renderOrder = 3
   const target = disc(0.96, 1, 0xffffff, 0.96)
   const fill = disc(0, 0.965, 0x00dfff, 0.29)
   const dangers = Array.from({ length: 4 }, () => disc(0.991, 1, 0xfa5539, 0.83))
@@ -132,6 +133,15 @@ function indicators(scene, actors) {
   )
   kickEdge.renderOrder = 16
   arrowMesh.add(kickEdge)
+  // The five cuts hit the entire rectangle, including both corners at the far end.
+  const cutEdge = new T.LineLoop(
+    new T.BufferGeometry().setFromPoints([
+      new T.Vector2(-1, 0), new T.Vector2(1, 0), new T.Vector2(1, 1), new T.Vector2(-1, 1),
+    ]).rotateX(-Math.PI / 2),
+    kickEdge.material,
+  )
+  cutEdge.renderOrder = kickEdge.renderOrder
+  arrowMesh.add(cutEdge)
   function show(obj, p, r) {
     obj.visible = true
     obj.position.set(p.x, 0.105, p.y)
@@ -187,12 +197,6 @@ function indicators(scene, actors) {
     highlight(flashing && actors.get(flashing.id))
     let n = 0
     for (const u of units) {
-      if (u.id === me.qTarget && me.recast[0]) {
-        const size = u.r + 0.57
-        show(tideRim, u, size)
-        show(tideMark, u, size)
-        tideMark.geometry.setDrawRange(0, Math.ceil(96 * clamp((me.recast[0] - elapsed) / 3, 0, 1)) * 6)
-      }
       // Attack confirmation is a single pulse. Neither a prior inspection nor
       // a stationary cursor should leave another ring beneath the same target.
       const attacking = u.id === orderTarget || u.id === flashing?.id
@@ -202,7 +206,7 @@ function indicators(scene, actors) {
         show(hovered, u, u.r + 0.32)
       }
       if (!me.hp) continue
-      if (!fixed(u) || u.team === me.team || n >= dangers.length) continue
+      if (u.kind !== 'tower' || u.team === me.team || n >= dangers.length) continue
       if (Math.hypot(u.x - me.x, u.y - me.y) > u.range + 6) continue
       const safe = u.target != null && u.target !== me.id
       const d = dangers[n++]
@@ -215,28 +219,47 @@ function indicators(scene, actors) {
       radius.material.color.set(0xa6f5ff)
       show(attackArea, me, me.range)
       show(radius, me, me.range)
+      if (aim.ground) {
+        const dx = aim.ground.x - me.x, dy = aim.ground.y - me.y
+        const d = Math.hypot(dx, dy), end = Math.min(d, me.range)
+        if (end > 0.92) {
+          const middle = (end + 0.92) / (2 * d)
+          attackLine.visible = true
+          attackLine.scale.set(end - 0.92, 1, 0.055)
+          attackLine.rotation.y = -Math.atan2(dy, dx)
+          attackLine.position.set(me.x + dx * middle, 0.12, me.y + dy * middle)
+        }
+      }
       return
     }
     if (aim.skill === -2) {
-      const p = wardLocation(me, { x: me.x + aim.x, y: me.y + aim.y })
-      if (!p) return
-      for (const obj of [radius, target, fill]) obj.material.color.set(aim.cancel ? 0xff816f : 0x62ffbb)
-      show(radius, me, ward.range)
+      const item = trinkets[me.trinket]
+      const color = me.trinket === 'sweep' ? 0xffaf62 : me.trinket === 'far' ? 0x78dfff : 0x62ffbb
+      for (const obj of [radius, farRange, reach, landing, fill]) obj.material.color.set(aim.cancel ? 0xff6552 : color)
+      if (me.trinket === 'sweep') {
+        show(reach, me, item.radius)
+        return
+      }
+      const point = aim.ground ?? { x: me.x + aim.x, y: me.y + aim.y }
+      const p = me.trinket === 'far' ? farLocation(me, point) : wardLocation(me, point)
+      show(me.trinket === 'far' ? farRange : radius, me, item.range)
       // The outer 0.4 m of placement range requires a step before the jump.
-      if (me.type === 6 && me.ranks[3] && !me.recast[3]) {
+      if (me.trinket === 'ward' && me.type === 6 && me.ranks[3] && !me.recast[3]) {
         const jump = skillFor(me, 3).range
         show(jumpRange, me, jump)
         if (!aim.cancel && Math.hypot(p.x - me.x, p.y - me.y) > jump) {
-          for (const obj of [target, fill]) obj.material.color.set(0xffbd55)
+          for (const obj of [landing, fill]) obj.material.color.set(0xffbd55)
         }
       }
-      show(reach, p, ward.radius)
-      show(target, p, 0.58)
-      show(fill, p, 0.56)
+      show(reach, p, item.radius)
+      show(landing, p, 0.5)
+      show(fill, p, 0.45)
       return
     }
-    const s = skillFor(me, aim.skill)
+    const base = skillFor(me, aim.skill)
+    const s = me.recastPending?.includes(aim.skill) ? base.recast : base
     kickEdge.visible = !!s.kickRadius
+    cutEdge.visible = me.type === 7 && aim.skill === 2
     let victim
     if (s.target) {
       const point = aim.ground ?? (aim.x || aim.y ? { x: me.x + aim.x, y: me.y + aim.y } : null)
@@ -253,6 +276,12 @@ function indicators(scene, actors) {
       : smartAim(units, me, aim.skill, s, (u) => !u.hidden)
     const end = victim ?? destination(me, s, direction.x, direction.y)
     if (s.range && !s.global) show(radius, me, s.range)
+    if (me.type === 7 && aim.skill === 0) {
+      // The jump out can stop short of a wall. Only its return has a fixed destination.
+      arrowFrom(me, end, s.second ? 0.32 : s.radius)
+      show(target, end, s.second ? 1 : s.radius)
+      return
+    }
     if (follow) {
       if (victim) arrowFrom(me, victim, 0.45)
       return
@@ -273,6 +302,7 @@ function indicators(scene, actors) {
     update,
     dispose() {
       highlight(null)
+      cutEdge.geometry.dispose()
       kickEdge.geometry.dispose()
       kickEdge.material.dispose()
       for (const obj of draw.children) obj.geometry.dispose()
@@ -306,7 +336,7 @@ function shadows(scene) {
     update(units) {
       let count = 0
       for (const u of units) {
-        if (fixed(u) || count >= 200) continue
+        if (structure(u) || count >= 200) continue
         const size = u.kind === 'hero' ? 2.65 : u.r * 3.6
         m.makeScale(size, 1, size * 0.85).setPosition(u.x + 0.13, 0.073, u.y + 0.1)
         mesh.setMatrixAt(count++, m)
@@ -360,28 +390,34 @@ export function createWorld(field, canvas, id, settings) {
     display = [],
     samples = [],
     lastUpdate = 0,
+    elapsed = 0,
     lastPlayer
   const motions = new Map()
+  const waveMarks = new Map()
   function receive(s) {
     fog.update(s.units, s.wards, s.reveals)
     // Interpolate consecutive server samples, even if several arrive between
     // renders. Starting from the last drawn frame can stall slow clients.
     const previous = latest
     latest = new Map()
+    waveMarks.clear()
     samples = []
-    const now = performance.now()
+    const now = s.sampleMs ?? performance.now()
     const gap = now - lastUpdate
     lastUpdate = now
-    const blinks = new Set(s.events.filter((e) => e.spell === 'flash').map((e) => e.src))
+    const blinks = new Set(s.events.filter((e) =>
+      e.spell === 'flash' || (e.type === 7 && e.skill === 0 && e.second)).map((e) => e.src))
     for (const u of s.units) {
       if (u.hidden) continue
       latest.set(u.id, u)
+      // Q2 consumes the mark on arrival, after the recast key has switched back.
+      if (u.qTarget != null) waveMarks.set(u.qTarget, u.recast[0])
       const prev = previous.get(u.id)
       if ((u.windup && !prev?.windup) || (u.airborne && !prev?.airborne)) {
         const m = motions.get(u.id)
         if (m) delete m.start
       }
-      const interpolate = prev?.hp && u.hp && gap < 140 && !fixed(u) && !blinks.has(u.id) &&
+      const interpolate = prev?.hp && u.hp && gap < 140 && !structure(u) && !blinks.has(u.id) &&
         Math.hypot(u.x - prev.x, u.y - prev.y) < 9
       samples.push({ from: interpolate ? prev : u, to: u, unit: interpolate || u.airborne || u.kind === 'hero' ? { ...u } : u })
       if (u.id === id && !interpolate) lastPlayer = null
@@ -391,6 +427,15 @@ export function createWorld(field, canvas, id, settings) {
       lastEvent = e.id
       fx.event(e, s.units, s.time)
       labels.event(e)
+      if (e.kind === 'tideHit' && e.skill === 0 && e.second) {
+        if (e.src === id) shake = Math.max(shake, 0.075)
+        const a = motions.get(e.src)
+        if (a?.start && a.skill === 0 && a.second) {
+          a.start = s.time
+          a.released = true
+          a.duration = 0.17
+        }
+      }
       if (e.kind === 'cast' || e.kind === 'attack') {
         const caster = latest.get(e.src)
         if (caster?.airborne) continue
@@ -403,12 +448,16 @@ export function createWorld(field, canvas, id, settings) {
         a.skill = e.spell ? (e.spell === 'flash' ? 4 : 5) : e.skill ?? -1
         a.second = !!e.second
         const base = e.kind === 'cast' && !e.spell ? heroes[e.type].skills[e.skill] : null
-        a.windup = (a.second ? base.recast : base)?.windup
+        const skill = a.second ? base.recast : base
+        a.windup = skill?.windup
         a.released = e.flight != null
         a.duration = e.kind === 'cast' ? (castTime(e.type, e.skill, a.second) || 0.1) / contact : a.released ? 0.22 : 0.35
-        if (e.type === 6 && ((a.skill === 0 && a.second) || (a.skill === 3 && !a.second))) {
-          a.duration = Math.max(0.4, Math.hypot(e.tx - e.x, e.ty - e.y) / 15 + 0.1)
+        if (skill?.dashSpeed && caster) {
+          const travel = Math.hypot(e.tx - e.x, e.ty - e.y) / (skill.dashSpeed + caster.speed)
+          a.duration = a.second ? Math.max(0.05, travel) : Math.max(0.4, travel + 0.1)
         }
+        // The field spin and five cuts extend over the entire untargetable interval.
+        if (e.type === 7 && (a.skill === 2 || a.skill === 3)) a.duration = castTime(e.type, e.skill)
         motions.set(e.src, a)
         if (e.kind === 'cast' && e.src === id && e.skill === 2) shake = 0.18
       }
@@ -423,9 +472,9 @@ export function createWorld(field, canvas, id, settings) {
   function obscures(u, me) {
     if (!me.hp || me.y > u.y + 0.3 || Math.abs(u.x - me.x) > 4 || Math.abs(u.y - me.y) > 9) return false
     const core = u.kind === 'core'
-    const top = project(u.x, u.y, core ? 5.8 : 5.55)
-    const foot = project(u.x, u.y, core ? -2.6 : -1.6)
-    const edge = project(u.x + (core ? 2.86 : 1.87), u.y, 2.5)
+    const top = project(u.x, u.y, core ? 7 : u.kind === 'inhibitor' ? 3.8 : 6.15)
+    const foot = project(u.x, u.y, core ? -3.15 : -1.6)
+    const edge = project(u.x + (core ? 3.5 : 1.87), u.y, 2.5)
     const player = project(me.x, me.y, 1.2)
     return (
       player.y >= top.y - 6 &&
@@ -434,15 +483,16 @@ export function createWorld(field, canvas, id, settings) {
     )
   }
   function prepare(t, dt, peek, pan, touchAim, order) {
-    const age = (performance.now() - lastUpdate) / 1000
+    const age = Math.max(0, t - lastUpdate / 1000)
+    elapsed = Math.min(age, 0.05)
     const weight = clamp(age / 0.05, 0, 1)
     display = []
     let me
     for (const { from, to, unit } of samples) {
-      const forced = from.dashing || to.dashing || from.airborne || to.airborne ||
+      const forced = from.dashing || to.dashing || from.airborne || to.airborne || to.untargetable ||
         (to.castLock && motions.get(unit.id)?.windup)
       if (unit.id === id && !forced && Math.hypot(to.x - from.x, to.y - from.y) < 0.6) {
-        const p = playerMotion(lastPlayer, to, order, dt, age)
+        const p = playerMotion(lastPlayer, to, order, dt, age, from)
         unit.x = p.x
         unit.y = p.y
         unit.angle = to.angle
@@ -471,7 +521,6 @@ export function createWorld(field, canvas, id, settings) {
     return me
   }
   function draw(t, dt, state, me, aim, clickMark, orderTarget, selected, hover) {
-    const elapsed = clamp((performance.now() - lastUpdate) / 1000, 0, 0.05)
     const combatTime = state.time + elapsed
     const live = new Set(),
       visible = []
@@ -502,30 +551,29 @@ export function createWorld(field, canvas, id, settings) {
       const delta = Math.PI / 2 - u.angle - a.yaw
       const m = motions.get(u.id)
       const acting = u.windup || (m?.start && combatTime - m.start < 0.1)
-      a.yaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-dt * (acting ? 60 : 25)))
+      const turnSpeed = acting ? 60 : u.id === id ? 44 : 25
+      a.yaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-dt * turnSpeed))
       a.root.position.set(px, u.lift || 0, py)
-      if (!fixed(u)) a.root.rotation.y = a.yaw
+      if (!structure(u)) a.root.rotation.y = a.yaw
       const running = !u.windup && !u.airborne && !u.dashing && t - a.lastMove < 0.085
       let attack = 1
       if (u.windup) {
         attack = contact * clamp(1 - (u.windup - elapsed) / u.windupTotal, 0, 1)
       } else if (m?.start) {
-        const age = combatTime - m.start
-        if (m.released && running) m.duration = 0.14
-        attack = m.released
-          ? contact + (1 - contact) * clamp(age / m.duration, 0, 1)
-          : clamp(age / m.duration, 0, 1)
+        attack = actionProgress(m, combatTime, u, running)
       }
+      const opponent = u.windup && u.type === 6 ? latest.get(u.target) : null
       a.update(t, dt, {
         moving: running,
         attack,
+        attackDistance: opponent ? Math.hypot(opponent.x - px, opponent.y - py) : undefined,
         skill: u.windup ? -1 : m?.skill ?? -1,
         second: !u.windup && m?.second,
         hit: m?.hit ? clamp(1 - (combatTime - m.hit) / 0.18, 0, 1) : 0,
         dead: false,
         unit: u,
         inBrush: u.inBrush,
-        obscures: fixed(u) && obscures(u, me),
+        obscures: structure(u) && obscures(u, me),
       })
       visible.push(u)
     }
@@ -545,9 +593,9 @@ export function createWorld(field, canvas, id, settings) {
     const lampAim = marks.update(me, visible, aim, clickMark, orderTarget, t, selected, hover, elapsed)
     shadow.update(visible)
     lanterns.draw(state.wards, t)
-    fx.update(t, dt, visible, combatTime, lampAim)
+    fx.update(t, dt, visible, combatTime, lampAim, state.units)
     renderer.render(scene, camera)
-    labels.draw(t, visible, project)
+    labels.draw(t, visible, project, waveMarks)
   }
   function dispose() {
     for (const a of actors.values()) a.dispose()
@@ -572,6 +620,7 @@ export function createWorld(field, canvas, id, settings) {
     dispose,
     project,
     jump: view.jump,
+    home: view.home,
     center: view.center,
   }
 }

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
 import { heroes } from '../shared/data.js'
+import { map } from '../shared/map.js'
 
 function duel(type = 1) {
   const seat = type % 5
@@ -49,6 +50,7 @@ test('the release frame commits melee damage or launches a projectile for each h
 test('moving, stopping, retargeting, recall, control, death and vision loss cancel a swing', () => {
   for (const reason of ['move', 'stop', 'target', 'recall', 'stun', 'death', 'brush', 'blink']) {
     const { sim, me, foe, attack, send, step, of, view } = duel()
+    if (reason === 'brush') me.y = foe.y = 62
     attack()
     step(2)
     assert.ok(view().windup)
@@ -58,7 +60,11 @@ test('moving, stopping, retargeting, recall, control, death and vision loss canc
     if (reason === 'recall') send({ recall: true })
     if (reason === 'stun') sim.stun(me, 1)
     if (reason === 'death') sim.damage(foe, me, me.hp)
-    if (reason === 'brush') Object.assign(foe, { x: 55, y: 54 })
+    if (reason === 'brush') {
+      const { x, y } = map.brush[11]
+      Object.assign(foe, { x, y })
+      assert.ok(Math.hypot(x - me.x, y - me.y) < me.range)
+    }
     if (reason === 'blink') foe.x = 70
     step()
     if (reason === 'target') assert.equal(view().target, 6)
@@ -109,8 +115,7 @@ test('attack speed shortens windup and sustained fire keeps its interval to with
   for (const equipped of [false, true]) {
     const { sim, me, foe, step, view, attack, of } = duel()
     if (equipped) {
-      me.x = 8
-      me.y = 112
+      Object.assign(me, map.spawns[me.team])
       me.gold = 1000
       sim.buy(me, 2)
       Object.assign(me, { x: 60, y: 60 })

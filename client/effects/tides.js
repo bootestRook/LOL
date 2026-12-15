@@ -23,42 +23,46 @@ function wake(b, x, y, tx, ty, h, w, color, alpha) {
   }
 }
 
-export function drawTideStrike(b, e, a, dist, p) {
-  const { x, y, id } = e
-  const r = min(2.15, dist*.88), h = 1.15
-  const px = x + cos(a)*r, py = y + sin(a)*r
-  const alpha = 1-p, color = b.magic[e.type]
-  b.ink.line('spark', x, y, h, px, py, h, .45*alpha, color, alpha)
-  b.light.line('spark', x, y, h, px, py, h, .18*alpha, b.white, alpha)
-  b.ink.sprite('ripple', px, py, h, .3+1.13*ease(p), b.gold, alpha, a)
-  b.burst(px, py, h, .74, color, p, 5, id, 'drop')
-}
-
 function waveShot(b, e, age, angle) {
   const { x, y, tx, ty } = e
-  const { radius, projectileSpeed } = heroes[e.type].skills[0]
+  const { radius, projectileSpeed, windup } = heroes[e.type].skills[0]
   const color = b.magic[e.type]
   const dx = cos(angle), dy = sin(angle)
-  if (age < .25) {
-    const p = age/.25
-    b.light.sprite('glow', x+dx*.75, y+dy*.75, 1.3, 2*p, color, p)
-    b.ink.sprite('undertow', x+dx*.75, y+dy*.75, 1.3, 1.1*p, b.ice, p, -4*p)
+  const h = 1.23
+  if (age < windup) {
+    const p = age / windup, reach = .38 + .44*p*p
+    const px = x+dx*reach, py = y+dy*reach
+    b.light.sprite('glow', px, py, h, 1.53*p, color, p)
+    b.ink.sprite('undertow', px, py, h, 1.12-.47*p, b.ice, p, -4*p)
+    b.light.sprite('glow', px, py, h, .8*p*p, b.gold, p)
     return
   }
-  const d = min(hypot(tx-x, ty-y), (age-.25)*projectileSpeed)
+  // The bright core leaves the palm and meets the simulated wavefront.
+  const travel = (age-windup)*projectileSpeed
+  const d = min(hypot(tx-x, ty-y), travel + .82*max(0, 1-travel/1.6))
   const px = x+dx*d, py = y+dy*d
-  const tail = max(0, d-3)
-  wake(b, x+dx*tail, y+dy*tail, px, py, 1.05, radius*1.8, color, 1)
-  for (let i = 0; i < 8; i++) {
-    const t = (age*3+i*.618) % 1
-    const r = min(d, t*2.7), spread = sin(i*4)*radius*1.2
-    b.ink.sprite('drop', px-dx*r-dy*spread, py-dy*r+dx*spread, .89+sin(i*3+t)*.46,
-      .19, b.ice, 1-t, i, .67)
+  const tail = min(d, 2.35)
+  const ex = px-dx*tail, ey = py-dy*tail
+  b.ink.line('plume', px, py, h, ex, ey, h, 2.6*radius, deep, .8, .04)
+  b.light.line('plume', px, py, h, ex, ey, h, 2*radius, jade, .93, .03)
+  // Two ribbons twist tightly around the moving core, leaving the ground clear.
+  for (let side = -1; side <= 1; side += 2) {
+    let ax = px, ay = py, ah = h
+    for (let i = 1; i <= 7; i++) {
+      const f = i/7, r = radius*side*sin(PI*f**.66)*(.99-.33*f)
+      const a = f*4.1-age*17
+      const bx = px-dx*tail*f-dy*r*cos(a), by = py-dy*tail*f+dx*r*cos(a), bh = h+r*sin(a)
+      b.ink.line('plume', ax, ay, ah, bx, by, bh, .18*(1-f)+.06, b.ice, 1-f*.75)
+      ax = bx
+      ay = by
+      ah = bh
+    }
   }
-  b.ink.sprite('disc', px, py, 1.05, radius*2, deep, 1)
-  b.ink.sprite('undertow', px, py, 1.05, radius*2, color, 1, -age*13)
-  b.light.sprite('ripple', px, py, 1.05, radius*2, b.ice, 1)
-  b.flash(px, py, 1.05, radius*1.74, color, 1, age*5)
+  b.ink.sprite('disc', px, py, h, radius*1.86, deep, .9)
+  b.ink.sprite('undertow', px, py, h, radius*2.22, jade, 1, -age*15)
+  b.light.sprite('glow', px, py, h, radius*3.75, color, .87)
+  b.ink.sprite('disc', px, py, h, radius*1.14, b.gold, 1)
+  b.flash(px, py, h, radius*1.5, b.gold, 1, age*3)
 }
 
 export function drawTide(b, e, age, p, angle) {
@@ -134,14 +138,53 @@ function breaker(b, e, age, p) {
   b.burst(px, py, 1, r, color, p, 13, e.id, 'drop')
 }
 
+function waveLanding(b, e, age, p) {
+  const { x, y, angle, id } = e
+  const target = b.units.find(u => u.id === e.target)
+  const h = b.anchor(target) + (target?.lift || 0)
+  const dx = cos(angle), dy = sin(angle)
+  const punch = clamp((.16-age)/.11)
+  const spread = ease(p), fade = 1-p
+
+  // A short axial flash punches through the contact point. The two crests
+  // split away from it in the actual incoming direction, even on a moving hit.
+  b.light.line('plume', x, y, h, x-dx*1.52, y-dy*1.52, h-.3, .93, jade, punch, .1)
+  b.flash(x-dx*.21, y-dy*.21, h, 2.95*punch, b.gold, punch, .27)
+  // The centre of a large enemy can hide the hit. Carry spray past its silhouette.
+  const spray = clamp(age/.24)
+  for (let i = -2; i <= 2; i++) {
+    const a = angle+i*.41, ux = cos(a), uy = sin(a)
+    const tip = (i ? 1.02 : 1.35) + .92*ease(spray)
+    const tail = tip*spray
+    const z = i % 2 ? .28 : -.08
+    b.ink.line('spark', x+ux*tip, y+uy*tip, h+z*tip, x+ux*tail, y+uy*tail, h+z*tail,
+      .09, i ? b.ice : b.gold, 1-spray, i ? .29 : .5)
+    b.light.sprite('glow', x+ux*tip, y+uy*tip, h+z*tip, .56, jade, 1-spray)
+  }
+  b.light.sprite('ripple', x, y, h, .68+2.36*spread, b.ice, fade*fade, .27)
+  for (const side of [-1, 1]) {
+    const r = .57+1.13*spread
+    const a = angle + side*(1.67-1.27*spread)
+    b.ink.sweep(x, y, h*.83, r, .65*fade, a, -side*1.92, jade, fade, .85)
+    b.light.sweep(x, y, h*.83, r, .24*fade, a, -side*1.92, b.ice, fade, .85)
+    const sx = x + r*cos(a), sy = y + r*sin(a)
+    b.ink.stamp('crest', sx, sy, h*.83+.4, 1.5*fade, side*.94*fade, a, b.ice, fade)
+  }
+  b.burst(x, y, h*.65, 1.69, jade, p, 12, id, 'drop')
+  b.burst(x, y, h, 1.21, b.gold, clamp(age/.23), 6, id+4)
+}
+
 export function drawTideHit(b, e, age, p) {
   if (e.skill === 2) return breaker(b, e, age, p)
+  if (e.skill === 0 && e.second) return waveLanding(b, e, age, p)
   const { x, y, type, id } = e
   const color = b.magic[type], fade = 1-p
   if (e.skill === 0) {
-    b.flash(x, y, 1.07, 1.95*fade, color, fade)
-    b.ink.sprite('ripple', x, y, 1.07, 1.05+1.4*ease(p), b.ice, fade)
-    b.burst(x, y, .87, 1.62, color, p, 12, id, 'drop')
+    const flash = max(0, 1-age/.14)
+    b.light.line('plume', x, y, .65, x, y, 3.05, .6, jade, flash, .04)
+    b.flash(x, y, 1.23, 2.65*flash, b.ice, flash, .06)
+    b.ink.sprite('undertow', x, y, 1.23, .7+1.4*ease(p), jade, fade, -p*3)
+    b.burst(x, y, .94, 1.33, b.ice, p, 10, id, 'drop')
     return
   }
   const r = heroes[type].skills[1].radius

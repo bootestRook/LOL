@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Simulation } from '../server/simulation.js'
 import { addPlayer, createRoom, finishDraft, rosterAction } from '../server/roster.js'
+import { waveStats } from '../server/waves.js'
 import { map } from '../shared/map.js'
 
 test('empty seats stay empty and noncontiguous players retain control through takeovers', () => {
@@ -58,16 +59,20 @@ test('assists, ace and core victory use occupied seat IDs on uneven teams', () =
 })
 
 test('one champion follows all five draft roles regardless of seat position', () => {
+  // Check the opening routes as the first mid wave passes the inner tower, before lane combat.
+  const { at, speed } = waveStats(1)
+  const inner = map.towers.find(t => t.team === 0 && t.lane === 1 && t.tier === 2)
+  const checkAt = at + Math.hypot(inner.x - map.cores[0].x, inner.y - map.cores[0].y) / speed
   for (let lane = 0; lane < 5; lane++) {
     const seats = Array(10).fill(null)
     seats[4] = { hero: 2, lane, bot: true }
     seats[9] = { hero: 4, bot: false }
     const sim = new Simulation(seats)
-    for (let i = 0; i < 360; i++) sim.tick()
+    while (sim.time < checkAt) sim.tick()
     const h = sim.byId.get(4)
     const dx = Math.abs(h.x - map.spawns[0].x), dy = Math.abs(h.y - map.spawns[0].y)
     if (lane === 0) assert.ok(dy > dx + 25)
-    if (lane === 1) assert.ok(h.cs > 0) // Only jungle camps are available before 01:05.
+    if (lane === 1) assert.ok(h.cs > 0)
     if (lane === 2) assert.ok(Math.abs(dx - dy) < 8 && dx > 30)
     if (lane >= 3) assert.ok(dx > dy + 25)
   }

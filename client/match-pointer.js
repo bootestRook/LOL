@@ -75,9 +75,10 @@ export function createMatchPointer(root, field, settings, reset) {
     }))
     pendingMove = null
   }
-  for (const type of ['keydown', 'keyup']) on(window, type, () => {
+  function flush() {
     if (pendingMove != null && locked()) syncPosition()
-  }, true)
+  }
+  for (const type of ['keydown', 'keyup']) on(window, type, flush, true)
 
   // The browser sends all mouse input to the lock owner. Route it through the
   // existing controls so minimap drags, cast previews and HUD hit tests agree.
@@ -207,6 +208,7 @@ export function createMatchPointer(root, field, settings, reset) {
   }
   return {
     draw,
+    flush,
     escape(e) {
       if (!locked()) return false
       e.preventDefault()

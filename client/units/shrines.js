@@ -31,6 +31,13 @@ const glowMaterials = teams.map(p => new THREE.SpriteMaterial({
   map: falloff, color: p.glow, blending: THREE.AdditiveBlending, depthWrite: false,
 }))
 
+function groundShadow(root, size) {
+  const shadow = new THREE.Mesh(plane, shadowMaterial)
+  shadow.position.set(.11*size,.018,.11*size)
+  shadow.scale.setScalar(size)
+  root.add(shadow)
+}
+
 const sides = [-1,1]
 const midStone = 0x848982, blade = 0xe1e3d3
 
@@ -235,15 +242,70 @@ function prism(s,p) {
   s.arc(.487,-.322,.042,gold,12)
 }
 
-export function shrine(core, team) {
+export function inhibitor(team) {
   const p = teams[team]
-  return rig((core ? 'core' : 'tower') + team, (part, root) => {
-    const shadow = new THREE.Mesh(plane, shadowMaterial)
-    const size = core ? 10 : 6.4
-    shadow.position.set(.11*size,.018,.11*size)
-    shadow.scale.setScalar(size)
-    root.add(shadow)
-    const base = part('base', s => core ? vault(s,p) : sentinel(s,p))
+  return rig('inhibitor' + team, (part, root) => {
+    groundShadow(root, 5.8)
+    const base = part('base', s => {
+      terrace(s,p,1.5)
+      s.profile([
+        [.45,1.02,ink],[.49,.979,brass],[.526,.92,gold],[.53,.858,ink],
+        [.54,.806,p.glaze],[.55,.75,p.shine],[.551,.684,p.gem],[.56,.57,ink],
+        [.638,.51,brass],[.684,.49,gleam],[.692,.397,p.spark],
+      ],16)
+      // Four low, open claws leave the crystal visible from either base.
+      s.around(4, () => {
+        s.loft([
+          [0,.36,1.04,.198,p.slate],[0,.59,.958,.176,midStone],
+          [0,.724,.836,.131,brass],[0,.989,.628,.087,gold],[0,1.38,.523,0,gleam],
+        ],5)
+        s.loft([
+          [0,.43,1.22,0,brass],[0,.63,1.077,.075,gleam],[0,.956,.752,0,gold],
+        ],4)
+      },Math.PI/4)
+    })
+    const crystal = part('prism', s => {
+      s.profile([
+        [.54,.143,p.glaze],[.94,.323,p.gem],[1.21,.406,p.cloth],
+        [2.68,.436,p.glow],[2.81,.384,p.shine],[3.4,0,p.spark],
+      ],6)
+      // Alternate narrow glints and broader veins of light as the prism turns.
+      s.around(6, i => {
+        const glint = i%2 ? [0,2.24,.373,.146,p.shine,.019] : [0,1.695,.364,.078,p.spark,.019]
+        s.loft([[-.064,1.21,.354,0,p.glow],glint,[.06,2.69,.379,0,p.shine]],4)
+      },Math.PI/6)
+    },base,polished)
+    const glow = new THREE.Sprite(glowMaterials[team])
+    glow.position.y = 1.94
+    base.add(glow)
+    return (t, dt, state, opacity) => {
+      crystal.rotation.y = .29*t
+      const pulse = (1+.075*Math.sin(2.7*t))*Math.max(0,1.25*opacity-.25)
+      glow.visible = pulse > 0
+      glow.scale.set(2.32*pulse,4.09*pulse,1)
+    }
+  })
+}
+
+export function shrine(core, team, guard) {
+  const p = teams[team]
+  return rig((core ? 'core' : guard ? 'guard' : 'tower') + team, (part, root) => {
+    groundShadow(root, core ? 12 : 6.4)
+    const base = part('base', s => {
+      if (core) return vault(s,p)
+      sentinel(s,p)
+      if (guard) {
+        // Twin gilded crests distinguish the last pair from the road towers.
+        for (const k of sides) {
+          s.loft([[k*.69,3.04,-.79,.19,brass],[k*1.06,4.1,-.88,.22,gold],
+            [k*1.23,4.64,-.84,.09,gleam],[k*1.14,4.95,-.77,0,gold]], 5)
+          s.orb(k*1.06,4.19,-.66,.094,.21,.081,p.spark,5)
+        }
+        s.arc(1.31,.64,.052,gleam)
+      }
+    })
+    if (core) base.scale.setScalar(1.25)
+    else base.scale.y = 1.16
     if (!core) base.rotation.y = team ? -.42 : .42
     const crystal = part('prism', s => prism(s,p), base, polished)
     const rings = core ? part('rings', s => orbit(s,p), base) : null

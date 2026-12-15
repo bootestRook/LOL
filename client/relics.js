@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { starLimit } from '../shared/data.js'
 
 const tau = Math.PI * 2
 const sides = [-1, 1]
@@ -528,7 +529,75 @@ function sundial() {
   return [body, wheel, fire].map(part => part.finish().rotateX(Math.PI / 2))
 }
 
-const builders = [sword, phoenix, moon, guardian, lotus, sundial]
+function starblade() {
+  const body = sculpture(), dial = sculpture(), radiance = sculpture()
+  const violet = 0x8345ff, amethyst = 0x4d249f, lilac = 0xe4caff, midnight = 0x291754
+  const nova = bright(0xfff4cd)
+  wrappedGrip(body, amethyst)
+
+  // Two suspended prisms, with a four-pointed star in the break between them.
+  const crystal = (rows) => body.facets(rows.map(([y, w, d]) => [
+    [w, y, 0], [.6 * w, y, -.5 * d], [0, y, -d], [-.6 * w, y, -.5 * d],
+    [-w, y, 0], [-.6 * w, y, .5 * d], [0, y, d], [.6 * w, y, .5 * d],
+  ]), [midnight, amethyst, violet, 0xae8aff, lilac, 0xaa78ff, violet, amethyst])
+  crystal([[.24, 0, 0], [.43, .111, .049], [.71, .085, .042], [.82, .076, .034], [.951, 0, 0]])
+  crystal([[1.039, 0, 0], [1.174, .068, .032], [1.314, .049, .027], [1.52, 0, 0]])
+  body.jewel(0, .995, 0, .033, .081, .03, salt, gold)
+  body.jewel(0, .995, 0, .018, .065, .018, nova, gold, Math.PI / 2)
+  body.oval(0, -.194, 0, .062, .031, .062, gold)
+  body.jewel(0, -.259, 0, .052, .099, .052, violet, midnight)
+  for (const s of sides) {
+    body.sweep(silver, [[s * .061, .344, 0], [s * .111, .43, .013, lilac],
+      [s * .085, .71, .012], [s * .076, .82, .011, lilac], [0, .951, 0, violet]], 0, .81, 5)
+    body.sweep(lilac, [[0, 1.039, 0], [s * .068, 1.174, .012, silver],
+      [s * .049, 1.314, .01], [0, 1.52, 0, bright(silver)]], 0, .81, 5)
+    // Winged gold mounts curl back towards the floating crystal.
+    body.sweep(gold, [[s * .013, .17, .04, bronze], [s * .108, .219, .045],
+      [s * .203, .23, .031, salt], [s * .287, .351, 0, gold]], 0, .89, 8, 3)
+    body.sweep(midnight, [[s * .082, .245, .044], [s * .148, .296, .04, amethyst],
+      [s * .159, .431, .028, violet], [s * .116, .565, 0, lilac]], 0, .83, 6, 3)
+    body.sweep(gold, [[s * .093, .188, .016, bronze], [s * .19, .275, .026, salt],
+      [s * .178, .423, .016], [s * .116, .565, 0, salt]], 0, 1.13, 7, 3)
+    body.oval(0, .283, s * .04, .099, .11, .036, bronze)
+    body.jewel(0, .283, s * .076, .071, .091, .032, violet, midnight)
+    for (const h of sides) {
+      body.sweep(gold, [[0, .316, .018, bronze], [h * .078, .418, .013, salt],
+        [h * .037, .506, .009, gold], [0, .676, 0, salt]], s * .046, .69, 5, 2)
+      body.sweep(salt, [[h * .047, .191, 0], [h * .14, .214, .012, gold],
+        [h * .213, .243, .008, salt], [h * .27, .327, 0]], s * .035, .84, 5, 2)
+    }
+    // 引星 lights both edges, leaving a clear view of the suspended star.
+    radiance.sweep(violet, [[s * .157, .395, 0], [s * .141, .584, .022, lilac],
+      [s * .113, .856, .016], [s * .085, .995, .021, nova], [s * .112, 1.15, .012, lilac],
+      [s * .085, 1.34, .022], [0, 1.52, 0, silver]], 0, .92, 6, 3)
+  }
+  // The rotating gilded dial stands proud of both faces.
+  for (const s of sides) {
+    const rim = []
+    for (let i = 0; i <= 32; i++) {
+      const a = i * tau / 32, x = Math.sin(a), y = Math.cos(a)
+      rim.push([x * .085, y * .085, .009, i % 4 ? gold : salt])
+      if (i < 32 && i % 8 === 0) {
+        dial.sweep(salt, [[x * .043, y * .043, 0], [x * .085, y * .085, .025, gold],
+          [x * .15, y * .15, 0, nova]], s * .09, .56, 5)
+      }
+    }
+    dial.sweep(gold, rim, s * .09, 1, 5)
+  }
+  return [body, dial, radiance].map(part => part.finish().rotateX(Math.PI / 2))
+}
+
+// Hand-held geometry, flare colour and size. 沧律 wears independent cuffs.
+const relics = [
+  [sword, jade, .3],
+  [phoenix, 0xff8541, .37],
+  [moon, 0x9faeff, .84],
+  [guardian, 0xff9c2b, .46],
+  [lotus, 0xff9f41, .66],
+  [sundial, 0xff7526, .72],
+  null,
+  [starblade, 0xe1adff, .39],
+]
 const cache = []
 const luminous = new T.MeshBasicMaterial({ vertexColors: true })
 const coveredMetal = Object.assign(metal.clone(), { transparent: true, opacity: .54 })
@@ -581,14 +650,15 @@ function tideCuffs() {
 export function createRelic(type) {
   if (type === 6) return tideCuffs()
   const root = new T.Group()
-  const geometries = cache[type] ??= builders[type]()
+  const [build, color, size] = relics[type]
+  const geometries = cache[type] ??= build()
   // Part 0 stays in the grip, part 1 can swing, morph or orbit.
   // An optional third mesh is self-lit.
   const parts = geometries.map((g, i) => new T.Mesh(g, i === 2 ? luminous : metal))
   const [body, detail, spark] = parts
   root.add(...parts)
   const light = new T.Sprite(new T.SpriteMaterial({
-    map: flare, color: [jade, 0xff8541, 0x9faeff, 0xff9c2b, 0xff9f41, 0xff7526][type],
+    map: flare, color,
     transparent: true, blending: T.AdditiveBlending, depthWrite: false,
     opacity: type === 4 ? .62 : 1,
   }))
@@ -607,13 +677,15 @@ export function createRelic(type) {
     for (const part of parts) part.rotation.set(0, 0, -.47, 'ZXY')
     detail.position.z = .323
     light.position.set(.112, -.057, .89)
+  } else if (type === 7) {
+    detail.position.z = .283
+    light.position.z = .995
   }
-  const size = [.3, .37, .84, .46, .66, .72][type]
   light.scale.setScalar(size)
   let trail = 0, covered = false
   const opacity = light.material.opacity
 
-  function update(t, dt, { attack, moving, draw = 0, inBrush = false, unit }) {
+  function update(t, dt, { attack, moving, draw = 0, inBrush = false, unit, skill }) {
     if (covered !== inBrush) {
       covered = inBrush
       for (const part of parts) {
@@ -652,6 +724,11 @@ export function createRelic(type) {
     } else if (type === 5) {
       spark.visible = light.visible = !unit?.burnCd
       detail.rotation.y += dt * (spark.visible ? 1.53 + pulse * 5 : .29)
+    } else if (type === 7) {
+      const charge = unit ? unit.stars / starLimit : 1
+      detail.rotation.y += dt * (.37 + .76 * charge + 4 * pulse)
+      spark.visible = unit ? unit.empower > 0 : skill === 1
+      light.scale.multiplyScalar(.73 + .68 * charge + (spark.visible ? .62 : 0))
     }
   }
   return {

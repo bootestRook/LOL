@@ -27,6 +27,7 @@ export function applySummoner(sim, hero, spell, target) {
         if (target._burn === burn && target.buffs.ignite) sim.damage(hero, target, tick, true)
       }
       target._burn = burn
+      sim.callForHelp(target, hero)
       burn()
       for (let i = 1; i < 5; ++i) sim.after(i, burn)
       break

@@ -100,6 +100,41 @@ test('offline lock with random bots cuts the draft to ten seconds, then runs at 
   assert.equal(messages.at(-1).op, 'left')
 })
 
+test('the offline render sees movement on the frame its simulation step is due', async (t) => {
+  const { advance } = clock(t)
+  const drawn = []
+  let state
+  function render() {
+    drawn.push(state.units[0].x)
+    requestAnimationFrame(render)
+  }
+  const send = createOfflineGame((msg) => {
+    if (msg.op !== 'state') return
+    if (!state) requestAnimationFrame(render)
+    state = msg.state
+  })
+  send({ ...solo, preset: 'duel' })
+  send({ op: 'start' })
+  send({ op: 'select', hero: 6 })
+  await Promise.resolve()
+  advance(90000)
+  const start = state.units[0].x
+  send({ op: 'input', input: { x: 1, y: 0 } })
+  await Promise.resolve()
+  advance(49)
+  advance(1)
+  advance(50)
+  assert.equal(drawn[0], start)
+  assert.ok(drawn[1] > start)
+  assert.ok(drawn[2] > drawn[1])
+  assert.equal(drawn[2], state.units[0].x)
+  // A late render must not move the 20 Hz timestamp to the next RAF.
+  advance(57)
+  assert.equal(state.sampleMs, 90150)
+  advance(43)
+  assert.equal(state.sampleMs, 90200)
+})
+
 test('locking with six seconds left offline never extends the draft', async (t) => {
   const { advance } = clock(t)
   const messages = []

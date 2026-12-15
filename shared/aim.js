@@ -1,9 +1,10 @@
 import { blocked, map, move } from './map.js'
 
 export const mobile = (u) => u.kind === 'hero' || u.kind === 'minion' || u.kind === 'monster'
+export const structure = (u) => u.kind === 'tower' || u.kind === 'inhibitor' || u.kind === 'core'
 export const distSq = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
 export const inside = (u, p, radius) => distSq(u, p) <= (radius + u.r) ** 2
-export const canAttack = (hero, u) => u.team !== hero.team || (u.kind === 'keg' && u.owner === hero.id)
+export const canAttack = (hero, u) => !u.untargetable && (u.team !== hero.team || (u.kind === 'keg' && u.owner === hero.id))
 
 // Distance along a swept disc at first contact, used both for piercing and single hits.
 export function contact(u, start, end, radius) {
@@ -25,7 +26,7 @@ export function allyWard(hero, ward = hero?.ward) {
 }
 
 export function canTargetSpell(hero, skill, u) {
-  if (!u || u.hp <= 0 || u.locked) return false
+  if (!u || u.hp <= 0 || u.locked || u.untargetable) return false
   if (skill.target === 'ally') {
     return u.team === hero.team && (u.kind === 'hero' || u.kind === 'minion' || u.kind === 'ward')
   }
@@ -80,11 +81,13 @@ export function smartAim(units, hero, index, skill, visible) {
     if (index === 3 || ally.hp < ally.maxHp) return { x: ally.x - hero.x, y: ally.y - hero.y }
   }
   const retreat = hero.type === 1 && index === 1
+  // The five cuts have a flat end. Their half-width adds no forward reach.
+  const reach = retreat ? 9 : hero.type === 7 && index === 2 ? skill.range : skill.range + skill.radius
   let best,
     score = Infinity
   for (const u of units) {
-    if (u.hp <= 0 || u.team === hero.team || !mobile(u)) continue
-    if (!inside(u, hero, retreat ? 9 : skill.range + skill.radius) || !visible(u)) continue
+    if (u.hp <= 0 || u.team === hero.team || u.untargetable || !mobile(u)) continue
+    if (!inside(u, hero, reach) || !visible(u)) continue
     if (u.id === hero.target) {
       best = u
       break
@@ -103,6 +106,7 @@ export function smartAim(units, hero, index, skill, visible) {
 }
 
 export function destination(hero, skill, dx, dy) {
+  if (skill.second && skill.blink) return hero.anchor
   const d = Math.hypot(dx, dy)
   if (skill.mode === 'self' || d === 0) return { x: hero.x, y: hero.y }
   const length = skill.mode === 'circle' ? Math.min(d, skill.range) : skill.range

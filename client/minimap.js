@@ -1,9 +1,10 @@
 import { map } from '../shared/map.js'
 import { heroes, skillFor } from '../shared/data.js'
-import { destination, smartAim } from '../shared/aim.js'
+import { destination, smartAim, structure } from '../shared/aim.js'
+import { farLocation, trinkets } from '../shared/vision.js'
 import { head } from './ui.js'
 import { clearSight } from './vision-mask.js'
-import { path, seed } from './environment/gardenPaths.js'
+import { parapet } from './environment/paving.js'
 
 const size = map.size
 const scale = 3
@@ -57,90 +58,70 @@ function frame(c, inset) {
   c.roundRect(inset, inset, size - 2 * inset, size - 2 * inset, 2.7 - inset)
 }
 
-// All ground art is baked once, in the same world space as the movement obstacles.
-function woodland(c, random) {
-  for (const { x, y, r } of map.walls) circle(c, x + 0.45, y + 0.9, r + 0.55, '#0a262bae')
-  for (const { x, y, r } of map.walls) circle(c, x, y, r + 0.25, '#122d36')
-  for (const { x, y, r } of map.walls) circle(c, x, y - 0.5, r, '#677967')
+// The courtyard and its gate openings share the ground's orientation even on red team.
+function courtyard(c, index, ally) {
+  c.save()
+  const spawn = map.spawns[index], court = map.courts[index]
+  const edge = ally ? '#97ccca' : '#dba581'
+  c.translate(court.x, court.y)
+  if (spawn.x > spawn.y) c.rotate(Math.PI)
+  c.beginPath()
+  for (const [x, y] of parapet) c.lineTo(x, y)
+  c.closePath()
+  c.fillStyle = ally ? '#467f93cd' : '#a75753cd'
+  c.fill()
+  c.strokeStyle = edge
+  c.lineWidth = 0.85
+  c.stroke()
+  c.restore()
+  circle(c, spawn.x, spawn.y, map.fountainRadius, ally ? '#285470' : '#763f49', edge)
+}
+
+// Fill overlapping cliff discs as a single silhouette. Only the outer rim
+// should be visible at HUD scale, including in places without allied sight.
+function woodland(c) {
+  c.beginPath()
   for (const { x, y, r } of map.walls) {
-    circle(c, x, y - 0.24, r - 0.12, '#223d38')
-    for (let i = 0; i < r; i++) {
-      const a = random() * tau,
-        b = random() * r * 0.73
-      const u = x + b * Math.sin(a),
-        v = y + b * Math.cos(a)
-      const w = 0.66 + random() * 0.94
-      c.fillStyle = '#0d2b2f'
-      c.beginPath()
-      c.moveTo(u, v - 1.85 * w)
-      c.lineTo(u + w, v + 0.6 * w)
-      c.lineTo(u, v + 0.9 * w)
-      c.lineTo(u - w, v + 0.6 * w)
-      c.fill()
-      c.fillStyle = i % 2 ? '#396549' : '#44794e'
-      c.beginPath()
-      c.moveTo(u, v - 1.85 * w)
-      c.lineTo(u, v + 0.68 * w)
-      c.lineTo(u - w, v + 0.3 * w)
-      c.fill()
-    }
+    c.moveTo(x + r, y)
+    c.arc(x, y, r, 0, tau)
   }
+  c.save()
+  c.shadowColor = '#142c2cbd'
+  c.shadowOffsetY = 0.47 * scale
+  c.shadowBlur = 0.85 * scale
+  c.fillStyle = '#132e28'
+  c.fill()
+  c.restore()
   for (const { x, y, r, dx, dy } of map.brush) {
-    line(c, [{ x: x - dx, y: y - dy }, { x: x + dx, y: y + dy }], 2 * r, '#43733d')
-    for (let i = 0; i < 15; i++) {
-      const t = random() * 2 - 1
-      const u = x + t * dx + (random() - 0.5) * r * 1.25,
-        v = y + t * dy + (random() - 0.22) * r
-      c.beginPath()
-      c.moveTo(u, v)
-      c.lineTo(u + 0.4, v - 1.35)
-      c.strokeStyle = i % 2 ? '#8dbc4d' : '#bdd47a'
-      c.lineWidth = 0.45
-      c.stroke()
-    }
+    const strip = [{ x: x - dx, y: y - dy }, { x: x + dx, y: y + dy }]
+    line(c, strip, 2 * r, '#466b37')
+    line(c, strip, 2 * r - 1, '#9eca5b')
   }
 }
 
+// Baked once. Layer trails, water and lanes in the same order as the 3D ground.
 function valley(team) {
   const paper = document.createElement('canvas')
   paper.width = paper.height = size * scale
   const c = paper.getContext('2d')
   c.scale(scale, scale)
   c.lineCap = c.lineJoin = 'round'
-  const random = seed(137)
-  c.fillStyle = '#456942'
+  const mid = size / 2
+  const canopy = c.createRadialGradient(mid, mid, size * 0.27, mid, mid, size * 0.62)
+  canopy.addColorStop(0, '#728455')
+  canopy.addColorStop(1, '#365544')
+  c.fillStyle = canopy
   c.fillRect(0, 0, size, size)
-  for (let i = 0; i < 2600; i++) {
-    circle(c, random() * size, random() * size, random() * 4, i % 2 ? '#b5bf6619' : '#0b3e382e')
-  }
-  for (const [index, p] of map.cores.entries()) {
-    const tint = team === index ? '#366979' : '#785052'
-    circle(c, p.x, p.y, 19, '#404e49', '#baa975a6', 0.6)
-    circle(c, p.x, p.y, 17.5, tint, '#bab99587', 0.4)
-    circle(c, p.x, p.y, 9, '#e3c5921c', '#bfb38864', 0.5)
-    circle(c, p.x, p.y, 7.5, null, '#e1cc9394', 0.3)
-  }
-  // Let both mouths widen against the banks. Roads go over the river at crossings.
-  for (const [width, color] of [[11, '#284a40'], [9.8, '#4aafae'], [8.2, '#278697'], [5, '#21647e']]) {
-    line(c, map.river, width, color)
-    for (const end of [map.river[0], map.river.at(-1)]) circle(c, end.x, end.y, width / 2 + 1.3, color)
-  }
-  const river = path(map.river)
-  for (let i = 0; i < 240; i++) {
-    const [x, y] = river.at(random() * river.length, (random() - 0.5) * 9)
-    c.fillStyle = '#a9ffff33'
-    c.fillRect(x, y, 1.3, 0.38)
-  }
+  for (const trail of map.trails) line(c, trail, 5, '#998f64')
+  line(c, map.river, map.riverWidth, '#68c2ba')
+  line(c, map.river, map.riverWidth - 1.6, '#2798af')
+  line(c, map.river, map.riverWidth - 5, '#227a99')
   for (const [index, lane] of map.lanes.entries()) {
-    const wide = index === 1 ? 7.6 : 6.5
-    line(c, lane, wide + 1.4, '#344633bd')
-    line(c, lane, wide, '#818253')
-    line(c, lane, wide - 1.5, '#a09573')
-    line(c, lane, wide - 3, '#a9ad963f')
-    c.setLineDash([0.16, 1.9])
-    line(c, lane, wide - 3.1, '#d9d7b326')
-    c.setLineDash([])
+    const wide = map.laneWidths[index]
+    line(c, lane, wide, '#a1915f')
+    line(c, lane, wide - 1.4, '#d5c18d')
   }
+  for (const index of map.courts.keys()) courtyard(c, index, team === index)
   for (const { x, y, kind } of map.camps) {
     if (kind === 'dragon' || kind === 'titan') {
       circle(c, x, y, 6.3, '#214868', kind === 'dragon' ? '#e1884a' : '#b98aeb', 0.65)
@@ -150,16 +131,7 @@ function valley(team) {
       circle(c, x, y, 0.8, kind === 'red' ? '#ff7651' : kind === 'blue' ? '#5cbaff' : '#d2b977')
     }
   }
-  woodland(c, random)
-  for (let i = 0; i < 4900; i++) {
-    c.fillStyle = i % 2 ? '#fbefac10' : '#060f191c'
-    c.fillRect(random() * size, random() * size, random() + 0.2, 0.48)
-  }
-  const shade = c.createRadialGradient(60, 60, 36, 60, 60, 81)
-  shade.addColorStop(0, '#051e240c')
-  shade.addColorStop(1, '#0012288a')
-  c.fillStyle = shade
-  c.fillRect(0, 0, size, size)
+  woodland(c)
   return paper
 }
 
@@ -194,48 +166,51 @@ function fogLayer(team) {
   }
 }
 
-function structure(c, x, y, color, core) {
-  if (core) {
-    circle(c, x, y, 5.2, ink, color)
-    tile(c, x, y, 4.3, color)
-    tile(c, x, y - 0.6, 2.2, '#fff9dc')
+function structureMarker(c, { x, y, kind }, color) {
+  if (kind === 'core') {
+    circle(c, x, y, 4.8, ink, color, 0.8)
+    tile(c, x, y, 4.1, color)
+    tile(c, x, y - 0.5, 2, '#fff9dc')
+  } else if (kind === 'inhibitor') {
+    tile(c, x, y, 2.9, color, ink)
+    tile(c, x, y - 0.3, 1.1, '#fff9dc')
   } else {
-    circle(c, x, y, 3.15, ink, color, 0.55)
+    circle(c, x, y, 3.2, ink, color, 0.7)
     c.fillStyle = color
-    c.fillRect(x - 1.9, y - 1.36, 3.8, 1.08)
-    c.fillRect(x - 1.1, y - 0.4, 2.2, 1.6)
-    c.fillRect(x - 1.65, y + 1.1, 3.3, 0.76)
+    c.fillRect(x - 2.25, y - 1.65, 4.5, 1.35)
+    c.fillRect(x - 1.3, y - 0.5, 2.6, 1.9)
+    c.fillRect(x - 2, y + 1.3, 4, 1)
     c.fillStyle = '#fffde3'
-    c.fillRect(x - 0.58, y - 2, 1.16, 1.25)
+    c.fillRect(x - 0.7, y - 2.4, 1.4, 1.5)
   }
 }
 
-function epic(c, x, y, kind, timer) {
+function epic(c, { x, y, kind }, timer, fontSize) {
   const color = kind === 'dragon' ? '#ffd472' : '#da97ff'
   if (timer > 0) {
-    circle(c, x, y, 4.4, '#06142cce', color, 0.42)
-    c.font = 'bold 4.6px sans-serif'
+    circle(c, x, y, fontSize * 0.9, '#06142c', color, 0.6)
+    c.font = `bold ${fontSize}px sans-serif`
     c.fillStyle = '#fff2d8'
-    c.fillText(Math.ceil(timer), x, y + 0.3, 7.4)
+    c.fillText(Math.ceil(timer), x, y + 0.4, fontSize * 1.55)
   } else {
-    circle(c, x, y, 4.7, ink, color)
+    circle(c, x, y, 5.7, ink, color, 0.8)
     c.fillStyle = color
     c.beginPath()
-    c.moveTo(x, y + 3.4)
-    c.lineTo(x - 2.65, y + 0.6)
-    c.lineTo(x - 3.2, y - 3.1)
-    c.lineTo(x - 1, y - 1.3)
-    c.lineTo(x, y - 2.55)
-    c.lineTo(x + 1, y - 1.3)
-    c.lineTo(x + 3.2, y - 3.1)
-    c.lineTo(x + 2.65, y + 0.6)
+    c.moveTo(x, y + 4.1)
+    c.lineTo(x - 3.2, y + 0.7)
+    c.lineTo(x - 3.9, y - 3.7)
+    c.lineTo(x - 1.2, y - 1.6)
+    c.lineTo(x, y - 3.1)
+    c.lineTo(x + 1.2, y - 1.6)
+    c.lineTo(x + 3.9, y - 3.7)
+    c.lineTo(x + 3.2, y + 0.7)
     c.fill()
-    tile(c, x, y + 0.6, 1.2, ink)
+    tile(c, x, y + 0.7, 1.5, ink)
   }
 }
 
 function portrait(c, x, y, image, color, angle) {
-  const r = angle === undefined ? 4.35 : 5.15
+  const r = angle === undefined ? 4.9 : 5.4
   circle(c, x, y, r + 1.5, color, ink, 0.88)
   if (image.naturalWidth) {
     c.save()
@@ -250,9 +225,9 @@ function portrait(c, x, y, image, color, angle) {
     c.translate(x, y)
     c.rotate(angle)
     c.beginPath()
-    c.moveTo(6.7, -2.9)
-    c.lineTo(11.2, 0)
-    c.lineTo(6.7, 2.9)
+    c.moveTo(7, -3.2)
+    c.lineTo(12, 0)
+    c.lineTo(7, 3.2)
     c.closePath()
     c.strokeStyle = ink
     c.lineWidth = 0.92
@@ -283,6 +258,12 @@ function ping(c, x, y, { kind, age }) {
 function waypoint(c, { x, y }) {
   circle(c, x, y, 2.65, '#112a24ad', '#7cffae', 0.95)
   tile(c, x, y, 1.28, '#f4ffe2')
+}
+
+function preview(c, { x, y }, radius) {
+  circle(c, x, y, radius, '#32eaff44', ink, 2.4)
+  circle(c, x, y, radius, null, '#84faff', 1.2)
+  circle(c, x, y, 0.95, '#fffde4', ink, 0.45)
 }
 
 function wardMarker(c, { x, y }) {
@@ -339,15 +320,22 @@ export function createMinimap(canvas, team) {
     c.closePath()
     c.fillStyle = '#d3f7ff15'
     c.fill()
-    c.lineWidth = 1.6
+    c.lineWidth = 2
     c.strokeStyle = '#01131b99'
     c.stroke()
-    c.lineWidth = 0.75
+    c.lineWidth = 0.95
     c.strokeStyle = '#f2fffff0'
     c.stroke()
     for (const p of state.wards) wardMarker(c, p)
-    for (const p of camps) epic(c, p.x, p.y, p.kind, state.epics[p.kind])
+    // Keep three-digit timers near 8 CSS pixels on small screens without covering the river.
+    const timerSize = Math.max(6.5, Math.min(9.5, 8 * size / canvas.clientWidth))
+    for (const p of camps) epic(c, p, state.epics[p.kind], timerSize)
     for (const unit of state.units) {
+      if (unit.far) {
+        const { x, y } = unit.far
+        circle(c, x, y, trinkets.far.radius, '#45baff33', '#83deff', 0.85)
+        tile(c, x, y, 2.2, '#b7efff', ink)
+      }
       if (unit.hidden || unit.hp <= 0) continue
       const { x, y } = unit
       if (unit.kind === 'minion') {
@@ -355,8 +343,8 @@ export function createMinimap(canvas, team) {
         else circle(c, x, y, unit.type === 'cannon' ? 1.65 : 1.05, color(unit), ink, 0.32)
       } else if (unit.kind === 'keg') {
         tile(c, x, y, 1.6, unit.owner === myId ? colors.me : color(unit), ink)
-      } else if (unit.kind === 'tower' || unit.kind === 'core') {
-        structure(c, x, y, color(unit), unit.kind === 'core')
+      } else if (structure(unit)) {
+        structureMarker(c, unit, color(unit))
       } else if (unit.kind === 'monster' && unit.type !== 'dragon' && unit.type !== 'titan') {
         circle(c, x, y, unit.type === 'small' ? 1.35 : 1.95, '#ffca59', ink, 0.55)
       }
@@ -373,14 +361,14 @@ export function createMinimap(canvas, team) {
     }
     for (const p of signals) ping(c, p.x, p.y, p)
     const skill = player && aim?.skill >= 0 && skillFor(player, aim.skill)
-    if (skill?.global && !aim.cancel) {
-      const direction = aim.ground || aim.x || aim.y
-        ? aim
+    if (player?.trinket === 'far' && aim?.skill === -2 && !aim.cancel) {
+      const point = aim.ground ?? { x: player.x + aim.x, y: player.y + aim.y }
+      circle(c, player.x, player.y, trinkets.far.range, null, '#91deffd9', 0.7)
+      preview(c, farLocation(player, point), trinkets.far.radius)
+    } else if (skill?.global && !aim.cancel) {
+      const direction = aim.ground || aim.x || aim.y ? aim
         : smartAim(state.units, player, aim.skill, skill, (u) => !u.hidden)
-      const { x, y } = aim.ground ?? destination(player, skill, direction.x, direction.y)
-      circle(c, x, y, skill.radius, '#32eaff44', ink, 2.4)
-      circle(c, x, y, skill.radius, null, '#84faff', 1.2)
-      circle(c, x, y, 0.95, '#fffde4', ink, 0.45)
+      preview(c, aim.ground ?? destination(player, skill, direction.x, direction.y), skill.radius)
     }
     c.restore()
     frame(c, 1.4)

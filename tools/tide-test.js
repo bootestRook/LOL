@@ -44,7 +44,7 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH,
   args: ['--enable-unsafe-swiftshader'],
 })
-async function play(touch) {
+async function play(touch, earlyRecasts = false) {
   const viewport = touch ? { width: 844, height: 390 } : { width: 1280, height: 720 }
   const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch })
   const errors = [], events = []
@@ -106,12 +106,48 @@ async function play(touch) {
   await page.waitForSelector('#heroBrief[aria-label*="沧律"]')
   assert.equal(await page.textContent('#mymana.energy b'), '200 / 200')
   await frame()
+  if (earlyRecasts) {
+    // A fresh keyboard match keeps the normal recast/HUD checks independent.
+    await issue(() => keyboard.press('KeyS'), cmd => cmd.stop)
+    await aim(foe.x, foe.y)
+    await use(0)
+    await advance(8)
+    assert.ok(me._wave && !me.recast[0] && me.cd[0] > 1)
+    await use(0)
+    assert.equal(foe.hp, foe.maxHp)
+    await advance(3)
+    assert.ok(me._dash && me.qTarget === foe.id)
+    await advance(8)
+    assert.ok(!me._dash && Math.hypot(foe.x - me.x, foe.y - me.y) < 1.5)
+    await until(() => commands.some(c => c.attack && c.target === foe.id))
+    await advance(5)
+    assert.ok(events.some(e => e.kind === 'attack' && e.target === foe.id))
+
+    const hp = foe.hp
+    await use(1)
+    await advance(4)
+    assert.ok(me._windup && !me.recast[1] && me.cd[1] > 1)
+    await use(1)
+    assert.equal(foe.hp, hp)
+    await advance(2)
+    assert.ok(foe.hp < hp && !foe._slow)
+    await advance(2)
+    assert.ok(foe._slow > 0)
+    assert.deepEqual(events.filter(e => e.kind === 'cast').map(e => [e.skill, !!e.second]),
+      [[0, false], [0, true], [1, false], [1, true]])
+    assert.deepEqual(errors, [])
+    await page.close()
+    return
+  }
   if (!touch) {
     // The secondary kick target is in passive guard range at the start.
     await issue(() => keyboard.press('KeyS'), (cmd) => cmd.stop)
     await aim(foe.x, foe.y)
     await use(0)
-    await advance(14)
+    await advance(8)
+    assert.equal(me.qTarget, null)
+    await shot('wave')
+    await advance(6)
     assert.equal(me.qTarget, foe.id)
     assert.equal(await page.textContent('#flurry'), '2')
     assert.equal(await page.textContent('#mymana b'), Math.floor(me.mana) + ' / 200')
@@ -119,8 +155,19 @@ async function play(touch) {
     assert.ok(hp < foe.maxHp && me.mana < 160)
     await shot('marked')
     await recast(0)
-    await advance(9)
+    assert.equal(me.qTarget, foe.id)
+    const landings = () => events.filter(e => e.kind === 'tideHit' && e.skill === 0 && e.second)
+    assert.equal(landings().length, 0)
+    await advance(4)
+    assert.equal(landings().length, 1)
+    assert.equal(landings()[0].target, foe.id)
+    assert.equal(me.qTarget, null)
     assert.ok(foe.hp < hp && me.x > 63 && me.x < foe.x)
+    await shot('q2-impact')
+    await advance(2)
+    await shot('q2-splash')
+    await advance(3)
+    assert.equal(landings().length, 1)
     await use(1)
     await advance(9)
     await recast(1)
@@ -212,7 +259,8 @@ try {
   await once(server, 'listening')
   await play(false)
   await play(true)
-  console.log('Tide energy, recasts, R-flash collision, Alt self-cast, desktop and touch ward hops OK.')
+  await play(false, true)
+  console.log('Tide energy, recasts, buffered Q/E, R-flash collision, Alt self-cast, desktop and touch ward hops OK.')
 } finally {
   await browser.close()
   server.close()

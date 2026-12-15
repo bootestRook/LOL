@@ -16,6 +16,9 @@ export function createTerrain(scene, world) {
           ...world,
           spawns: [...world.spawns].reverse(),
           cores: [...world.cores].reverse(),
+          courts: [...world.courts].reverse(),
+          baseTowers: world.baseTowers.map((tower) => ({ ...tower, team: 1 - tower.team })),
+          inhibitors: world.inhibitors.map((p) => ({ ...p, team: 1 - p.team })),
           towers: world.towers.map((tower) => ({ ...tower, team: 1 - tower.team })),
         }
       : world

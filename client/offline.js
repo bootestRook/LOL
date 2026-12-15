@@ -6,7 +6,13 @@ const stepMs = 50
 export function createOfflineGame(receive) {
   let room, player, frame, due, nextSignal
   const update = () => receive({ ...roomState(room, performance.now()), id: player.id })
-  const snapshot = () => receive({ op: 'state', state: room.sim.snapshot(teamOf(player.id)) })
+  function snapshot() {
+    const state = room.sim.snapshot(teamOf(player.id))
+    // Preserve the scheduled sample time, independent of which render frame
+    // crosses the 50 ms boundary (especially at 90/144 Hz).
+    state.sampleMs = due - stepMs
+    receive({ op: 'state', state })
+  }
 
   function tick(now) {
     if (room.phase === 'draft') {
@@ -14,8 +20,11 @@ export function createOfflineGame(receive) {
         finishDraft(room)
         nextSignal = 0
         update()
-        snapshot()
         due = now + stepMs
+        // The first snapshot starts the render loop. Queue physics first so
+        // each frame draws the step that just became due.
+        frame = requestAnimationFrame(tick)
+        return snapshot()
       }
     } else {
       // Follow the rendering clock and catch up at most one step after a stalled or hidden tab.

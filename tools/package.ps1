@@ -33,7 +33,7 @@ $launcher = [IO.File]::ReadAllText((Join-Path $root '启动云阙之战.cmd'), $
 $launcher = $launcher.Replace('node server/index.js', 'app\node.exe app\server\index.js')
 [IO.File]::WriteAllText((Join-Path $stage '启动云阙之战.cmd'),$launcher,$utf8)
 New-Item -ItemType Directory -Path 'release' -Force | Out-Null
-$file = Join-Path $root 'release\云阙之战-v2.0-沧律-网页局域网主机.zip'
+$file = Join-Path $root 'release\云阙之战-v2.0-沧律操作校准-网页局域网主机.zip'
 if (Test-Path -LiteralPath $file) { throw "已存在 $file" }
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$file,[IO.Compression.CompressionLevel]::Optimal,$false,$utf8)
 Get-Item -LiteralPath $file | Select-Object FullName,Length

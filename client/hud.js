@@ -1,13 +1,13 @@
 import {
-  heroes, items, skillOrder, skillKeys, skillFor, canLearn, cooldown, manaCost, kegCapacity, upgrades, upgradeCost,
+  heroes, items, skillOrder, skillKeys, skillFor, canLearn, cooldown, manaCost, kegCapacity, upgrades, upgradeCost, starLimit,
 } from '../shared/data.js'
-import { ward } from '../shared/vision.js'
+import { trinkets } from '../shared/vision.js'
 import { head, icon, skillArt, timeText } from './ui.js'
 import { asset, itemArt } from './assets.js'
 import './hud.css'
 
 // The two inset wings share one engraved rim. The centre step clears the rank buttons.
-const frame = `<svg class="hud-frame" viewBox="0 0 764 144" aria-hidden="true">
+const frame = `<svg class="hud-frame" viewBox="0 0 808 144" aria-hidden="true">
  <defs>
   <linearGradient id="hud-metal" x2="0.28" y2="1">
     <stop stop-color="#ffe6a9"/><stop offset=".17" stop-color="#a17740"/>
@@ -18,35 +18,19 @@ const frame = `<svg class="hud-frame" viewBox="0 0 764 144" aria-hidden="true">
     <stop stop-color="#234350"/><stop offset=".25" stop-color="#142935"/>
     <stop offset=".6" stop-color="#091a24"/><stop offset="1" stop-color="#071019"/>
   </linearGradient>
-  <path id="hud-border" d="M9 145V66L2 52V34H96C130 34 139 11 179 11Q201 11 220 23H256L277 7H510L532 23H620L635 12H756V32L762 38V62L755 75V145Z"/>
+  <path id="hud-border" d="M9 145V66L2 52V34H96C130 34 139 11 179 11Q201 11 220 23H256L277 7H510L532 23H620L635 12H800V32L806 38V62L799 75V145Z"/>
  </defs>
  <use href="#hud-border" stroke="#010912" stroke-width="8"/>
  <use href="#hud-border" stroke="url(#hud-metal)" stroke-width="5" fill="url(#hud-slate)"/>
- <path stroke="#070e17" stroke-width="4" fill="none" d="M16 144V59L9 50V42H115M230 31H259L280 15H507L530 31H624L639 20H748V57L747 75V144"/>
- <path stroke="#dabe78" stroke-opacity=".55" fill="none" d="M17 146V63L10 51V44H121M230 33H259L280 17H507L530 33H625L639 22H747V63L746 75V144"/>
- <path fill="url(#hud-metal)" d="M2 34H105L34 39L18 47L17 61Z M756 12V37L744 22L703 16Z M110 108L103 121L46 124L106 125Z M636 32L639 43V124L636 137L634 124V44Z"/>
+ <path stroke="#070e17" stroke-width="4" fill="none" d="M16 144V59L9 50V42H115M230 31H259L280 15H507L530 31H624L639 20H792V57L791 75V144"/>
+ <path stroke="#dabe78" stroke-opacity=".55" fill="none" d="M17 146V63L10 51V44H121M230 33H259L280 17H507L530 33H625L639 22H791V63L790 75V144"/>
+ <path fill="url(#hud-metal)" d="M2 34H105L34 39L18 47L17 61Z M800 12V37L788 22L747 16Z M110 108L103 121L46 124L106 125Z M636 32L639 43V124L636 137L634 124V44Z"/>
  <path fill="#b1e4d4" d="M14 38L27 40L18 43Z M638 84L636 92L634 84L636 76Z"/>
  <path fill="none" stroke="#d3ac62" stroke-width="1" d="M30 49H118 M25 119H111M237 87H628"/>
  <path fill="#04101c" stroke="#7e623b" d="M236 88H632V136H236Z"/>
  <path stroke="#ccb87c" fill="#0d1924" d="M245 79H273L259 85Z"/>
  <path stroke="#987547" d="M514 81H630" />
  <path fill="#71d7cf" d="M565 81L572 79L579 81L572 83Z"/>
-</svg>`
-
-const lantern = `<svg viewBox="0 0 64 64" aria-hidden="true">
-  <defs>
-    <radialGradient id="starlight">
-      <stop stop-color="#ffffd9"/><stop offset=".3" stop-color="#9cffbe"/>
-      <stop offset=".56" stop-color="#0fe6ab"/><stop offset="1" stop-color="#10464d"/>
-    </radialGradient>
-    <linearGradient id="lantern-rim">
-      <stop stop-color="#e9a74d"/><stop offset=".5" stop-color="#fff7c1"/><stop offset="1" stop-color="#d9a966"/>
-    </linearGradient>
-  </defs>
-  <circle cx="32" cy="32" r="28" fill="url(#starlight)"/>
-  <path fill="none" stroke="#27615c" stroke-width="4" d="M32 13L37 26L48 31L37 36L32 50L27 36L16 31L27 26Z"/>
-  <path fill="#fffed5" d="M32 13L37 26L48 31L37 36L32 50L27 36L16 31L27 26Z"/>
-  <path fill="url(#lantern-rim)" d="M32 1L39 10L56 16L51 21L32 13L13 21L8 16L25 10ZM11 21L17 24L23 43L15 41ZM53 21L47 24L41 43L49 41ZM15 45L29 49L32 55L35 49L49 45L45 52L36 55L32 63L28 55L19 52Z"/>
 </svg>`
 
 const symbols = {
@@ -83,6 +67,9 @@ const signals = {
   group: ['集合', 'flag'],
 }
 const names = {
+  core: '主晶',
+  inhibitor: '兵营水晶',
+  keg: '焰灯',
   melee: '近战兵',
   ranged: '远程兵',
   cannon: '炮车',
@@ -100,13 +87,14 @@ function bar(id, energy) {
 
 function spell(me, i) {
   const s = skillFor(me, i),
-    key = skillKeys[i],
-    mana = manaCost(me, i)
+    key = skillKeys[i]
+  // A reconnect during a free recast still needs a cost badge when the chain ends.
+  const hasCost = i < 4 && heroes[me.type].skills[i].mana
   const ranks = i === 2 ? 3 : 5
   return `<div class="hud-slot hud-${key}">
     <button data-skill="${i}" class="cast orb${s.second ? ' recast' : ''}" data-tip="spell" aria-label="${s.name} ${key}">
       <img src="${skillArt(me.type, s.second ? i + 'b' : i, me.spells)}" alt="">
-      <span></span><kbd>${key}</kbd>${mana ? `<small>${mana}</small>` : ''}
+      <span></span><kbd>${key}</kbd>${hasCost ? '<small></small>' : ''}
       ${s.charges ? '<b id="charges" hidden></b>' : ''}
     </button>
     ${
@@ -125,6 +113,8 @@ function layout(me, friends) {
   return `<div id="hud">
     <div id="stick-area"><div id="stick"><div id="knob"></div></div></div>
     <div id="ribbon">
+      ${me.canPlaceDummy ? '<button id="placeDummy" aria-pressed="false">放置假人 <kbd>T</kbd></button>' : ''}
+      ${me.canRefill != null ? '<button id="refill"></button>' : ''}
       <button id="scores" data-tip="scores" aria-label="战绩">
         <span class="hud-kills"><b id="our"></b>${icon('attack')}<b id="their"></b></span>
         <span id="kda"></span><span class="hud-cs">${icon('minion')}<b id="cs"></b></span>
@@ -152,7 +142,6 @@ function layout(me, friends) {
               `<button data-signal="${key}" data-tip="signal" aria-label="${title}">${icon(image)}</button>`,
           )
           .join('')}
-        <button id="ward" class="orb" data-tip="ward" aria-label="观星灯 4">${lantern}<span></span><kbd>4</kbd></button>
         <button id="cameraLock" data-tip="lock" aria-label="锁定视角">${glyph('lock')}</button>
       </div>
     </div>
@@ -174,9 +163,10 @@ function layout(me, friends) {
         <img src="${head(type)}" alt=""><strong id="lv"></strong>
       </button>
       <div class="hud-bars">${bar('myhealth')}${bar('mymana', heroes[type].energy)}</div>
-      <button id="passive" data-tip="passive" aria-label="被动技能"${type === 5 || type === 6 ? ' class="orb"' : ''}>
+      <button id="passive" data-tip="passive" aria-label="被动技能"${type === 5 || type === 6 || type === 7 ? ' class="orb"' : ''}>
         <img src="${skillArt(type, 'p')}" alt="">${type === 5 ? '<span></span>' : ''}
         ${type === 6 ? '<b id="flurry" hidden></b>' : ''}
+        ${type === 7 ? '<b id="stars" hidden></b>' : ''}
       </button>
       ${skillOrder.map((i) => spell(me, i)).join('')}
       <button id="recall" data-tip="recall" class="orb" aria-label="回城"><img src="${asset('/art/recall.webp')}" alt=""><kbd>B</kbd></button>
@@ -184,6 +174,7 @@ function layout(me, friends) {
         { length: 6 },
         (_, i) => `<button data-slot="${i}" data-tip="gear" aria-label="装备栏 ${i + 1}"></button>`,
       ).join('')}</div>
+      <button id="ward" class="orb" data-tip="ward"><img alt=""><span></span><kbd>4</kbd></button>
       <button id="shop" data-tip="shop" aria-label="装备商店"><img src="${asset('/art/coin.webp')}" alt=""><b id="cash"></b><kbd>P</kbd></button>
       ${type === 5 ? `<button id="stardust" data-tip="stardust" aria-label="星砂强化">${icon('star')}<span>星砂</span><b></b></button>` : ''}
       <button class="orb" id="attack" aria-label="普通攻击"><img src="${asset('/art/attack.webp')}" alt=""></button>
@@ -231,8 +222,9 @@ function tooltip(el, h, state, locked) {
       if (i < 4) rank = h.ranks[i] ? '等级 ' + h.ranks[i] : '未学习'
       const learnable = canLearn(h, i) ? `　Ctrl + ${key} 升级` : ''
       const unlock = i === 2 && h.level < 6 ? '　6 级可学习' : ''
-      if (s.second) {
-        return [key + '　' + s.name, rank, s.desc, `二段剩余 ${h.recast[i].toFixed(1)} 秒` + cost + learnable]
+      if (h.recast?.[i]) {
+        const stage = h.returning ? '三段' : '二段'
+        return [key + '　' + s.name, rank, s.desc, `${stage}剩余 ${h.recast[i].toFixed(1)} 秒` + cost + learnable]
       }
       const time = +cooldown(h, i).toFixed(1)
       let timing = `冷却 ${time} 秒`
@@ -248,6 +240,7 @@ function tooltip(el, h, state, locked) {
         const gained = upgrades.filter((_, j) => h.upgrades[j])
         if (gained.length) desc += '<br>已强化　' + gained.map((u) => u.name).join('、')
       }
+      if (h.type === 7 && i === 2) rank += `　星印 ${h.stars}/${starLimit}`
       return [key + '　' + s.name, rank, desc, timing + cost + learnable + unlock]
     }
     case 'gear':
@@ -257,13 +250,10 @@ function tooltip(el, h, state, locked) {
         ? [it.name, it.cost + ' 金币', it.desc, it.passive]
         : ['装备商店', 'P', h.canShop ? '当前可购买或出售装备' : '回到泉水或阵亡时可交易']
     }
-    case 'ward':
-      return [
-        '观星灯',
-        '4',
-        `在 ${ward.range} 米内放置一盏观星灯，为队伍提供半径 ${ward.radius} 米的视野。`,
-        `持续 ${ward.duration} 秒　冷却 ${ward.cooldown} 秒`,
-      ]
+    case 'ward': {
+      const item = trinkets[h.trinket]
+      return [item.name, '饰品 · 4', item.desc, `持续 ${item.duration} 秒　冷却 ${item.cooldown} 秒　商店免费更换`]
+    }
     case 'recall':
       return ['回城', 'B', '引导 4 秒后回到泉水。移动、受到伤害、攻击或施法会中断引导。']
     case 'scores':
@@ -286,11 +276,11 @@ function tooltip(el, h, state, locked) {
   }
 }
 
-function showCooldown(button, cd, duration) {
+function showCooldown(button, cd, duration, hint = '') {
   button.classList.toggle('waiting', cd > 0)
   const cover = button.querySelector('span')
   if (cd) cover.style.setProperty('--left', Math.min(1, cd / duration) + 'turn')
-  set(cover, cd > 1 ? Math.ceil(cd) : cd > 0 ? cd.toFixed(1) : '')
+  set(cover, cd > 1 ? Math.ceil(cd) : cd > 0 ? cd.toFixed(1) : hint)
 }
 
 function updateBar(bar, value, max, extra = '') {
@@ -307,11 +297,9 @@ function updateTarget(card, u, me) {
   const enemy = u.team !== me.team
   const title = hero
     ? heroes[u.type].name
-    : u.kind === 'core'
-      ? '主晶'
-      : u.kind === 'tower'
-        ? ['外塔', '内塔', '高地塔'][u.tier - 1]
-        : keg ? '焰灯' : names[u.type]
+    : u.kind === 'tower'
+      ? ['外塔', '内塔', '高地塔', '门牙塔'][u.tier - 1]
+      : names[u.kind] ?? names[u.type]
   if (card.dataset.unit !== String(u.id)) {
     card.dataset.unit = u.id
     const face = hero
@@ -325,6 +313,7 @@ function updateTarget(card, u, me) {
     card.classList.toggle('keg', keg)
   }
   let detail = hero ? [u.k, u.d, u.a].join(' / ') : u.locked ? '保护中' : '射程 ' + u.range
+  if ((u.kind === 'core' || u.kind === 'inhibitor') && !u.locked) detail = '失去保护'
   if (keg) {
     detail = enemy ? '敌方' : u.owner === me.id ? '自己' : '友方'
     if (u.hp === 1 && (enemy || u.owner === me.id)) detail = enemy ? '可拆除' : '可引爆'
@@ -353,11 +342,14 @@ export function createHud(root, me, state, { panel, input, signal, watch, lock }
   })
   const charges = $('#charges')
   const flurry = $('#flurry')
+  const stars = $('#stars')
   const silver = $('#stardust')
+  const trinket = $('#ward')
+  const refill = $('#refill')
   const gear = [...hud.querySelectorAll('[data-slot]')]
   const statsText = [...hud.querySelectorAll('[data-stat] b')]
   const buffs = [...hud.querySelectorAll('[data-boon]')]
-  let locked, showing, inventory
+  let locked, showing, inventory, equipped
 
   hud.onclick = (e) => {
     const b = e.target.closest('button')
@@ -366,6 +358,7 @@ export function createHud(root, me, state, { panel, input, signal, watch, lock }
     tip.hidden = true
     const d = b.dataset
     if (d.learn != null) input({ learn: Number(d.learn) })
+    else if (b.id === 'refill') input({ refill: true })
     else if (d.signal) signal(d.signal)
     else if (d.ally != null) watch(Number(d.ally))
     else if (b.id === 'cameraLock') lock()
@@ -410,6 +403,10 @@ export function createHud(root, me, state, { panel, input, signal, watch, lock }
     state = next
     me = player
     locked = view.locked
+    if (refill) {
+      refill.disabled = !me.canRefill
+      set(refill, me.level < trinkets.far.level ? '升至' + trinkets.far.level + '级' : '刷新冷却')
+    }
     set($('#cash'), Math.floor(me.gold))
     set($('#our'), state.kills[me.team])
     set($('#their'), state.kills[1 - me.team])
@@ -417,7 +414,12 @@ export function createHud(root, me, state, { panel, input, signal, watch, lock }
     set($('#gameTime'), timeText(state.time))
     set($('#ms'), import.meta.offline ? '单机' : view.ping + ' ms')
     set($('#cs'), me.cs)
-    showCooldown($('#ward'), me.wardCd, ward.cooldown)
+    if (equipped !== me.trinket) {
+      equipped = me.trinket
+      trinket.querySelector('img').src = asset(`/art/trinket-${equipped}.svg`)
+      trinket.setAttribute('aria-label', trinkets[equipped].name + ' 4')
+    }
+    showCooldown(trinket, me.wardCd, trinkets[equipped].cooldown)
     $('#cameraLock').setAttribute('aria-pressed', String(locked))
     $('#cameraLock').setAttribute('aria-label', locked ? '解锁视角' : '锁定视角')
     $('#shop').classList.toggle('available', me.canShop)
@@ -444,6 +446,17 @@ export function createHud(root, me, state, { panel, input, signal, watch, lock }
         set(flurry, me.flurry)
         flurry.style.setProperty('--charged', me.flurryTime / 3 + 'turn')
       }
+    } else if (stars) {
+      stars.hidden = !me.stars
+      if (me.stars) {
+        set(stars, me.stars)
+        stars.style.setProperty('--charged', me.starTime / (me.stars === starLimit ? 5 : 3) + 'turn')
+      }
+      const q = spells[0].button
+      set(q.querySelector('kbd'), me.returning ? 'Q3' : me.recast[0] ? 'Q2' : 'Q')
+      spells[1].button.classList.toggle('empowered', !!me.empower)
+      $('#attack').classList.toggle('empowered', !!me.empower)
+      if (me.empower) hud.style.setProperty('--empower', me.empower / 3 + 'turn')
     }
 
     const owned = me.items.join()
@@ -463,7 +476,7 @@ export function createHud(root, me, state, { panel, input, signal, watch, lock }
     for (const b of $('#friends').children) {
       const u = state.units.find((a) => a.id === Number(b.dataset.ally))
       b.classList.toggle('watch', view.watchId === u.id)
-      b.classList.toggle('ready', u.hp && u.ranks[2] && !u.cd[2])
+      b.classList.toggle('ready', u.hp && u.ranks[2] && !u.cd[2] && (u.type !== 7 || u.stars === starLimit))
       set(b.querySelector('b'), u.hp ? '' : Math.ceil(u.respawn))
       const [health, mana] = b.querySelectorAll('em')
       fraction(health, u.hp, u.maxHp)
@@ -474,14 +487,24 @@ export function createHud(root, me, state, { panel, input, signal, watch, lock }
       const spell = skillFor(me, i)
       if (spell.second !== slot.second) {
         slot.second = spell.second
-        button.classList.toggle('recast', !!spell.second)
         button.querySelector('img').src = skillArt(me.type, spell.second ? i + 'b' : i)
         button.setAttribute('aria-label', spell.name + ' ' + skillKeys[i])
       }
-      if (spell.second) button.style.setProperty('--recast', me.recast[i] / 3 + 'turn')
+      const recast = me.recast?.[i]
+      const recastDuration = heroes[me.type].skills[i].window ?? 3
+      button.classList.toggle('recast', !!recast)
+      if (recast) button.style.setProperty('--recast', recast / recastDuration + 'turn')
       const rank = me.ranks[i],
         cd = me.cd[i]
-      if (motion.matches && (rank > previous.ranks[i] || (previous.cd[i] > 0 && !cd))) {
+      const starUlt = me.type === 7 && i === 2 && rank > 0
+      const sealed = starUlt && me.stars < starLimit
+      const mana = manaCost(me, i)
+      if (starUlt) {
+        button.classList.toggle('sealed', sealed)
+        button.classList.toggle('aligned', !sealed && !cd && me.mana >= mana)
+      }
+      const ready = !cd && (previous.cd[i] > 0 || (starUlt && previous.stars < starLimit))
+      if (motion.matches && !sealed && (rank > previous.ranks[i] || ready)) {
         button.animate(
           [{ filter: 'brightness(2.4)', boxShadow: '0 0 1em #fee2a3' }, { filter: 'brightness(1)' }],
           360,
@@ -492,11 +515,14 @@ export function createHud(root, me, state, { panel, input, signal, watch, lock }
         pips.forEach((p, n) => p.classList.toggle('on', n < rank))
       }
       button.classList.toggle('untrained', rank === 0)
-      const mana = manaCost(me, i)
-      if (cost) set(cost, mana)
+      if (cost) {
+        cost.hidden = !mana
+        if (mana) set(cost, mana)
+      }
       button.classList.toggle('dry', me.mana < mana)
       button.classList.toggle('dispel', !!(!me.airborne && me.stun && spell.dispel && rank !== 0 && !cd && me.mana >= mana))
-      showCooldown(button, cd, spell.second ? 3 : spell.charges && me.charges ? 0.5 : cooldown(me, i))
+      const duration = recast ? recastDuration : spell.charges && me.charges ? 0.5 : cooldown(me, i)
+      showCooldown(button, cd, duration, sealed ? `${me.stars}/${starLimit}` : '')
     })
     if (showing) {
       if (showing.hidden) {

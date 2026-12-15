@@ -1,5 +1,5 @@
 import { heroes } from '../shared/data.js'
-import { botDifficulties, lanes } from '../shared/selection.js'
+import { botDifficulties, dummyDifficulty, lanes } from '../shared/selection.js'
 import { esc, head, icon } from './ui.js'
 import './lobby.css'
 
@@ -53,11 +53,12 @@ function teamBanner(room, side) {
     </div>`
     if (p.bot) {
       const taken = team.filter((other) => other && other !== p && other.hero !== null).map((other) => other.hero)
+      const choices = side === Math.floor(room.id / 5) ? botDifficulties.slice(0, dummyDifficulty) : botDifficulties
       return `<div class="lb-seat computer">
         ${seat}<span class="lb-face">${p.hero === null ? '?' : `<img src="${head(p.hero)}" alt="">`}</span>
         ${selector(id, 'hero', '电脑英雄', [...heroes.map((h) => h.name), '随机'], p.hero ?? heroes.length, taken)}
         ${selector(id, 'lane', '电脑分路', lanes, p.lane)}
-        ${selector(id, 'difficulty', '电脑难度', botDifficulties, p.difficulty)}
+        ${selector(id, 'difficulty', '电脑难度', choices, p.difficulty)}
         <button data-room="removeBot-${id}" aria-label="移除电脑">${icon('close')}</button>
       </div>`
     }

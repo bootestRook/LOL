@@ -1,13 +1,22 @@
 import * as THREE from 'three'
+import { map } from '../../shared/map.js'
 import { path, seed } from './gardenPaths.js'
 
 const tau = 2 * Math.PI
-export const gates = [[-Math.PI / 2, -3.1], [-Math.PI / 4, 0], [0, 3.1]]
+// Project each tower onto its road. The steps begin beyond the plinth,
+// even where the diagonal gate extends farther than the side gates.
+export const gates = [-Math.PI / 2, -Math.PI / 4, 0].map((angle, lane) => {
+  const tower = map.towers.find(t => t.team === 0 && t.tier === 3 && t.lane === lane)
+  const x = tower.x - map.courts[0].x, y = tower.y - map.courts[0].y
+  const dx = Math.cos(angle), dy = Math.sin(angle)
+  return { angle, offset: y * dx - x * dy, width: lane === 1 ? 4.5 : 4.1, start: x * dx + y * dy + 2.95 }
+})
+export const stairs = { rows: 7, depth: .55 }
 const banners = [
   { enamel: '#224665', light: '#55bcf8', edge: '#99eaff' },
   { enamel: '#733b3b', light: '#f5765b', edge: '#ffb688' },
 ]
-const granite = ['#828b82', '#757e78', '#757f7a', '#8d958d', '#919789', '#858d88']
+const granite = ['#839095', '#7e8b90', '#879499', '#818e93', '#7c898f']
 const pavingStone = ['#928e76', '#a49c81', '#9f957d', '#aaa182', '#8e8b71', '#a1987a']
 const pick = (list, rand) => list[Math.floor(rand() * list.length)]
 const polar = (a, d) => [Math.cos(a) * d, Math.sin(a) * d]
@@ -59,34 +68,11 @@ function fleck(c, x, y, w, h, tint) {
     [x + w * .58, y + .68 * h], [x - w * .37, y + h]], tint)
 }
 
-// Carve the corners back, then paint a north-west bevel and a recessed seam.
-function block(c, corners, tint, rand, broken = false) {
-  const points = []
-  for (let i = 0; i < corners.length; i++) {
-    const a = corners[i]
-    for (const n of [-1, 1]) {
-      const b = corners[(i + n + corners.length) % corners.length]
-      const f = broken ? .09 + .32 * rand() : .025 + .15 * rand()
-      points.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f])
-    }
-  }
-  const depth = broken ? .085 : .108
-  shape(c, points.map(([x, y]) => [x + .05, y + depth]), broken ? '#403b2b72' : '#293638d4')
-  shape(c, points, tint)
-  let first = 0
-  for (let k = 1; k < points.length; k++) {
-    if (points[k][0] + points[k][1] < points[first][0] + points[first][1]) first = k
-  }
-  points.push(...points.splice(0, (first + 6) % 8))
-  shape(c, points.slice(0, 4), null, broken ? '#ffedc166' : '#eae5bf77', .061)
-  shape(c, points.slice(4, 8), null, '#25373948', .056)
-  if (rand() < (broken ? .15 : .32)) {
-    const n = Math.floor(rand() * 4) * 2
-    const a = points[n], b = points[(n + 2) % 8], d = points[(n + 4) % 8]
-    const point = (s, t) => [a[0] * (1 - s - t) + b[0] * s + d[0] * t, a[1] * (1 - s - t) + b[1] * s + d[1] * t]
-    shape(c, [point(.42, 0), point(.36, .23), point(.48, .29), point(rand() * .31, .37 + rand() * .49)], null, '#28373866', .044)
-    shape(c, [point(.36, .23), point(.22, .33), point(.48, .29)], '#273e3327')
-  }
+// Adjacent stones share vertices. Paint the grout on their common edge,
+// with a fine highlight just inside the bevel.
+function slab(c, corners, tint) {
+  shape(c, corners, tint, '#43556190', .063)
+  shape(c, corners.slice(0, 3).map(([x, y]) => [x + .028, y + .038]), null, '#e9f5ed47', .04)
 }
 
 // Each road has two independently eroded banks. The old stone road only survives
@@ -121,26 +107,20 @@ function lane(c, points, radius, rand) {
       fleck(c, x, y, .047 + rand() * .09, .055, '#55482e60')
     }
   }
-  const n = 5, width = radius * .339
-  const course = d => Array.from({ length: n + 1 }, (_, i) => [d + rand() * .38, (i - n / 2 + rand() * .47) * width])
-  let previous = course(0)
-  let patch = 0, density = .7
-  for (let d = .97; d < road.length; d += .69 + rand() * .93) {
-    const row = course(d)
-    if (patch-- <= 0) {
-      density = density > .4 ? .02 + .12 * rand() : .41 + .19 * rand()
-      patch = Math.floor(rand() * 6)
+  // Worn patches follow the same regular running bond around each bend.
+  const width = radius * .37, pitch = 1.36
+  for (let row = 0; row < road.length / pitch; row++) {
+    const d = row * pitch
+    const wear = .34 + .28 * Math.sin(.38 * d) + .14 * Math.cos(.91 * d)
+    for (let col = -2; col <= 2; col++) {
+      if (rand() + .11 * Math.abs(col) > wear) continue
+      const v = width * (col - (row % 2) * .5)
+      const a = v - width / 2, b = v + width / 2
+      c.globalAlpha = .44 + rand() * .26
+      slab(c, [road.at(d + pitch, a), road.at(d, a), road.at(d, b), road.at(d + pitch, b)], pick(pavingStone, rand))
     }
-    const cluster = density + .11 * Math.sin(d * .69)
-    for (let j = 0; j < n; j++) {
-      if (rand() + Math.abs(j - 2) * .128 > cluster) continue
-      const wear = .086 + rand() ** 2 * .59
-      const corners = [previous[j], row[j], row[j + 1], previous[j + 1]].map(([a, b]) =>
-        road.at(a * (1 - wear) + (d - .42) * wear, b * (1 - wear) + (j - 2) * width * wear))
-      block(c, corners, pick(pavingStone, rand), rand, true)
-    }
-    previous = row
   }
+  c.globalAlpha = 1
 
   for (const bank of edges) {
     for (const [d, edge] of bank) {
@@ -179,48 +159,30 @@ function wilderness(c, map, rand) {
   }
 }
 
-// These worn trails pass between the cliff discs on the two distinct river banks.
-// Match the rotational symmetry of the corresponding passages in shared/map.js.
-const trails = [
-  [[92, 11], [82, 12.5], [76, 15.4], [73, 21], [71, 26], [70.8, 33], [68, 36.4], [62.5, 36], [60, 31]],
-  [[73, 21], [68, 22.1], [61, 20.3], [58, 14], [52, 13.5], [47, 19], [42, 21], [36, 22], [31, 27.3], [27, 30]],
-  [[60, 31], [56, 30], [53, 27], [50.5, 24], [47, 19], [47, 11]],
-  [[83, 35], [76, 34], [70, 34.5]],
-  [[70.8, 33], [74.9, 36], [75.5, 41], [72, 45], [67.7, 46], [65, 51]],
-  [[62.5, 36], [56, 37.5], [52, 41], [47, 46.6], [44, 49]],
-  [[23, 75], [23, 70], [27, 68], [30.4, 65], [31, 60], [30, 54], [27.6, 50], [21, 48], [20, 44], [16, 39], [10, 38]],
-  [[27, 68], [20, 69], [15, 66], [9, 64]],
-  [[37, 46], [42, 50], [46, 52], [42, 60]],
-  [[31, 60], [38, 59], [42, 60], [42, 66], [44, 72], [43, 77]],
-  [[27, 68], [32, 67.8], [33.9, 73.3], [34, 78], [29, 83.5], [23, 84.4], [17, 82.7], [10, 82]],
-]
-
-function footpaths(c, size, rand) {
+function footpaths(c, trails, rand) {
   for (const line of trails) {
-    for (const reflected of [false, true]) {
-      const points = reflected ? line.map(([x, y]) => [size - x, size - y]) : line
-      c.beginPath()
-      c.moveTo(...points[0])
-      for (let j = 1; j < points.length - 1; j++) {
-        const [u, v] = points[j]
-        const toward = ([a, b]) => {
-          const t = Math.min(.5, 1.45 / Math.hypot(a - u, b - v))
-          return [u + t * (a - u), v + t * (b - v)]
-        }
-        c.lineTo(...toward(points[j - 1]))
-        c.quadraticCurveTo(u, v, ...toward(points[j + 1]))
+    const points = line.map(({ x, y }) => [x, y])
+    c.beginPath()
+    c.moveTo(...points[0])
+    for (let j = 1; j < points.length - 1; j++) {
+      const [u, v] = points[j]
+      const toward = ([a, b]) => {
+        const t = Math.min(.5, 1.45 / Math.hypot(a - u, b - v))
+        return [u + t * (a - u), v + t * (b - v)]
       }
-      c.lineTo(...points.at(-1))
-      for (let w = 5; w > .6; w -= .56) {
-        c.strokeStyle = '#936a4925'
-        c.lineWidth = w
-        c.stroke()
-      }
-      const route = path(points.map(([x, y]) => ({ x, y })))
-      for (let d = 0; d < route.length; d += .22) {
-        const [x, y] = route.at(d, (rand() - .5) * 4)
-        fleck(c, x, y, .17 + rand() * .7, .1 + rand() * .55, rand() < .56 ? '#bda07430' : '#38593639')
-      }
+      c.lineTo(...toward(points[j - 1]))
+      c.quadraticCurveTo(u, v, ...toward(points[j + 1]))
+    }
+    c.lineTo(...points.at(-1))
+    for (let w = 5; w > .6; w -= .56) {
+      c.strokeStyle = '#936a4925'
+      c.lineWidth = w
+      c.stroke()
+    }
+    const route = path(line)
+    for (let d = 0; d < route.length; d += .22) {
+      const [x, y] = route.at(d, (rand() - .5) * 4)
+      fleck(c, x, y, .17 + rand() * .7, .1 + rand() * .55, rand() < .56 ? '#bda07430' : '#38593639')
     }
   }
 }
@@ -231,14 +193,14 @@ function banks(c, mask, map, rand) {
   const mid = map.river.findIndex(p => p.x + p.y === map.size)
   for (const points of [map.river.slice(0, mid + 1), map.river.slice(mid).reverse()]) {
     const river = path(points)
-    const length = river.length - 4.85
+    const length = river.length - map.laneWidths[1] / 2
     const count = Math.ceil(length * 2.5)
     const left = [], right = []
     for (let i = 0; i <= count; i++) {
       const d = length * i / count
       const edge = Math.min(d, length - d)
       const marsh = Math.max(0, 1 - Math.abs(edge - 2.9) / 8.5)
-      const span = 5.15 + marsh * 1.79 + Math.sin(d * .51) * .32 + .34 * rand()
+      const span = map.riverWidth / 2 + marsh * 1.79 + Math.sin(d * .51) * .32 + .34 * rand()
       const drift = Math.sin(d * .68) * .36 + Math.cos(d * 1.21) * .15
       left.push([d, drift - span])
       right.unshift([d, drift + span])
@@ -363,16 +325,22 @@ function den(c, mask, { x, y, kind }, rand) {
   shape(mask, rim.map(([u, v]) => [x + u, y + v]), '#000')
 }
 
-// A course of fitted voussoirs. Larger radius changes the block count and the
-// bond so seams do not line up across the stonework.
-function course(c, inside, outside, count, rand, tint = granite) {
-  const step = tau / count
-  const start = rand() * step
-  for (let i = 0; i < count; i++) {
-    const a = i * step + start, b = a + step - .048 / outside
-    const corners = [polar(a, inside), polar(a, outside), polar(b, outside), polar(b, inside)]
-    block(c, corners, pick(tint, rand), rand)
+// Draw actual concentric arcs, so a change of block count between rings
+// never opens triangular cracks at the joints.
+function course(c, inner, outer, n, rand, palette = granite, start = 0, end = tau) {
+  for (let i = 0; i < n; i++) {
+    const a = start + (end - start) * i / n, b = start + (end - start) * (i + 1) / n
+    c.beginPath()
+    c.arc(0, 0, outer, a, b)
+    c.arc(0, 0, inner, b, a, true)
+    c.closePath()
+    c.fillStyle = pick(palette, rand)
+    c.fill()
+    c.strokeStyle = '#344753bc'
+    c.lineWidth = .056
+    c.stroke()
   }
+  ring(c, outer - .065, .055, '#f5f3d883', start, end)
 }
 
 function plinth(c, point, r, team, rand) {
@@ -389,21 +357,34 @@ function plinth(c, point, r, team, rand) {
     fleck(c, x, y, s, s * .72, '#2b3535b8')
     fleck(c, x - .02, y - .048, .91 * s, s * .62, '#71766ab7')
   }
-  course(c, r * .65, r, 14, rand)
+  course(c, r * .64, r, 16, rand)
   ring(c, r * .73, .26, enamel)
   ring(c, r * .75, .066, '#cfb178')
-  for (let i = 0; i < 7; i++) {
-    c.rotate(tau / 7)
+  for (let i = 0; i < 8; i++) {
+    c.rotate(tau / 8)
     shape(c, [[0, r - .05], [.24, r * .75], [0, r * .62], [-.24, r * .75]], enamel, '#c2a173', .09)
     shape(c, [[0, r - .21], [.1, r * .75], [-.1, r * .75]], light)
   }
   c.restore()
 }
 
-function fountain(c, team, rand) {
+function fountain(c, team, radius, rand) {
   const { enamel, light, edge } = banners[team]
-  ring(c, 2.72, 5.44, '#35464b')
-  course(c, 4.74, 5.47, 32, rand)
+  // Shallow concentric steps open onto the court. Keep the gold lip on
+  // the same radius as the healing field, even at the corners of the map.
+  ring(c, radius / 2, radius, '#394952')
+  const start = -.34 * tau, end = .09 * tau
+  for (let row = 0; row < 4; row++) {
+    const r = radius + .55 * row
+    course(c, r, r + .55, 16, rand, granite, start, end)
+    ring(c, r + .55, .126, '#23394b9c', start, end)
+    ring(c, r + .43, .076, '#fff3c1a1', start, end)
+  }
+  course(c, 4.75, 6.5, 24, rand)
+  course(c, 6.5, radius - .18, 32, rand)
+  ring(c, radius - .2, .26, enamel)
+  ring(c, radius - .05, .085, '#ecc880')
+  ring(c, 4.86, .09, light)
   ring(c, 4.63, .12, '#c4a06b')
   ring(c, 4.35, .4, enamel)
   ring(c, 4.11, .076, '#bda77d')
@@ -446,157 +427,115 @@ function fountain(c, team, rand) {
   wash(c, 0, 0, 2.82, light + '40')
 }
 
-// The three gateways cut across the ring of steps. Projecting the stair
-// courses down each lane avoids a straight circular seam across the exits.
-function causeway(c, angle, offset, team, rand) {
+// Fitted stone thresholds. The last seven rows meet the posts on the
+// slopes, and the inlay stays outside the marching columns.
+function causeway(c, { angle, offset, width: w, start }, team, rand) {
   c.save()
   c.rotate(angle)
   c.translate(0, offset)
-  const width = offset ? 3.52 : 3.87
+  const landing = start + stairs.rows * stairs.depth
+  const entry = start - 9 * 1.6
   const { enamel, light } = banners[team]
-  const flagstone = ['#8b9185', '#9da093', '#a1a28e', '#8b958c', '#959a8a']
-  // The first three courses fan out from the circular court to the straight road.
-  const inner = v => Math.sqrt(10.12 ** 2 - (offset + v) ** 2)
-  const stone = (d, v) => [d + Math.max(0, (14.94 - d) / 4.98) * (inner(v) - 9.96), v]
-  const lip = Array.from({ length: 9 }, (_, i) => stone(9.96, width * (1 - i / 4)))
-  shape(c, lip.concat([[24.96, -width], [24.96, width]]), '#394645')
-  for (let j = 0; j < 13; j++) {
-    const step = j >= 6
-    const start = step ? 19.92 + (j - 6) * .72 : 9.96 + j * 1.66
-    const end = start + (step ? .72 : 1.66)
-    const count = j % 2 ? 4 : 3
-    for (let k = 0; k < count; k++) {
-      const a = width * (2 * k / count - 1), b = a + 2 * width / count - .056
-      block(c, [stone(start, a), stone(end - .04, a), stone(end - .04, b), stone(start, b)], pick(flagstone, rand), rand)
+  for (let row = 0; row < 9 + stairs.rows; row++) {
+    const step = row >= 9
+    const x = start + (row - 9) * (step ? stairs.depth : 1.6)
+    const end = x + (step ? stairs.depth : 1.6)
+    const n = step ? 5 : 3
+    for (let k = 0; k < n; k++) {
+      const a = w * (2 * k / n - 1), b = w * (2 * (k + 1) / n - 1)
+      slab(c, [[x, b], [x, a], [end, a], [end, b]], pick(granite, rand))
     }
     if (step) {
-      shape(c, [[end, -width], [end, width]], null, '#293c44b4', .145)
-      shape(c, [[end - .11, -width], [end - .11, width]], null, '#e3d5b59e', .07)
+      shape(c, [[end, -w], [end, w]], null, '#20374795', .14)
+      shape(c, [[end - .12, -w], [end - .12, w]], null, '#eadfc896', .073)
     }
   }
   for (const sign of [-1, 1]) {
     c.save()
     c.scale(1, sign)
-    c.translate(0, width - .06)
-    const join = inner((width - .06) * sign)
-    const rail = [[join, 0], [join + .51, -.33], [22.68, -.33], [24.72, 0], [22.68, .33], [join + .51, .33]]
-    shape(c, rail, '#39494e', '#afa98c', .092)
-    shape(c, [[join + .56, 0], [22.45, 0]], null, enamel, .312)
-    shape(c, [[join + .78, 0], [22.38, 0]], null, light + 'a4', .092)
-    for (const d of [11.3, 15.7, 20.1]) {
-      shape(c, [[d - .9, 0], [d, -.46], [d + 1.18, 0], [d, .46]], '#6b715f', '#ddc88e', .086)
-      shape(c, [[d - .34, 0], [d + .25, -.21], [d + .49, 0], [d + .25, .21]], '#d0b581')
+    c.translate(0, w - .08)
+    shape(c, [[entry - .8, 0], [entry, -.23], [start, -.23], [landing, 0], [start, .23], [entry, .23]],
+      '#39494e', '#b4a888', .083)
+    shape(c, [[entry + .1, 0], [start, 0]], null, enamel, .26)
+    shape(c, [[entry + .1, 0], [start, 0]], null, light + '98', .065)
+    for (const d of [entry, (entry + start) / 2, start]) {
+      shape(c, [[d - .66, 0], [d, -.35], [d + .66, 0], [d, .35]], '#766949', '#ddc88e', .083)
+      shape(c, [[d - .28, 0], [d, -.14], [d + .28, 0], [d, .14]], '#ebd6a5')
     }
     c.restore()
-  }
-  for (let j = 0; j < 4; j++) {
-    for (let k = 0; k < 5; k++) {
-      if (j > 0 && rand() * 4 < j) continue
-      const x = 25 + j * 1.15, y = width * (.4 * k - 1) + rand() * .29
-      block(c, [[x, y], [x + 1.07, y], [x + .94, y + 1.1], [x, y + 1.19]], pick(pavingStone, rand), rand, true)
-    }
   }
   c.restore()
 }
 
 // Straight masonry courses follow the curtain walls. Moss gathers where
 // the foundation meets the soil, and in joints away from the three exits.
+const corner = (gates[1].start - 2) * Math.SQRT1_2
+export const parapet = [
+  [-21, 21], [-21, -20], [-14, -gates[0].start], [-2, -gates[0].start], [2, -23], [10, -21], [13, -23],
+  [corner - 4, -corner - 4], [corner + 4, -corner + 4], [23, -13], [21, -10], [23, -2],
+  [gates[2].start, 2], [gates[2].start, 14], [20, 21],
+]
+
 function outerBailey(c, rand) {
-  const parapet = [[-13, 13], [-13, -22.36], [-10, -23.82], [5.3, -23.82],
-    [11.3, -21.73], [17.33, -17.33], [21.73, -11.3], [23.82, -5.3], [23.82, 10], [22.36, 13]]
   c.save()
   shape(c, parapet, '#384647', '#29352c8c', .72)
   c.clip()
-  for (let y = -24; y < 13;) {
-    const height = 1.23 + rand() * .83
-    for (let x = -13 - rand() * 2; x < 24;) {
-      const width = 1.6 + rand() * 1.77
-      const u = x + width - .042, v = y + height - .049
-      if (x - y < 39) {
-        block(c, [[x, y], [u, y], [u, v], [x, v]], pick(granite, rand), rand)
-        if (rand() < .19) {
-          wash(c, u, v, 1.5, '#40593897')
-          for (let i = 0; i < 7; i++) {
-            const d = rand() ** 2 * 1.2
-            fleck(c, i % 2 ? u - d : u, i % 2 ? v : v - d, .06 + rand() * .25, .16, '#7080459a')
-          }
-        }
-      }
-      x += width
+  // One continuous staggered grid from the fountain to the high ground.
+  // Its long joints run parallel to the centre lane on both sides.
+  c.save()
+  c.rotate(-Math.PI / 4)
+  const width = 3.2, height = 1.6
+  for (let row = -20; row < 20; row++) {
+    const y = row * height, bottom = y + height
+    for (let col = -11; col < 11; col++) {
+      const x = (col + .5 * (row & 1)) * width, right = x + width
+      slab(c, [[x, bottom], [x, y], [right, y], [right, bottom]], pick(granite, rand))
     }
-    y += height
   }
+  c.restore()
+  wash(c, 2, -2, 20, '#abd5eb35')
   shape(c, parapet, null, '#30443fce', 1.92)
   shape(c, parapet, null, '#99a18a', 1.47)
   shape(c, parapet, null, '#5c685a', .86)
   c.restore()
 }
 
-function courtyard(c, spawn, core, team, rand) {
+function courtyard(c, map, team, rand) {
+  const spawn = map.spawns[team], court = map.courts[team], core = map.cores[team]
   const sign = core.x > spawn.x ? 1 : -1
   c.save()
-  c.translate(spawn.x + sign * 2.1, spawn.y - sign * 2.1)
+  c.translate(court.x, court.y)
   if (sign < 0) c.rotate(Math.PI)
   outerBailey(c, rand)
+  // Weathering stays at the foot of the ramparts, out of the central court.
+  for (const wall of map.walls) {
+    const x = (wall.x - court.x) * sign, y = (wall.y - court.y) * sign
+    if (Math.hypot(x, y) > 26) continue
+    wash(c, x, y, wall.r + 2.2, '#335444ba')
+  }
+  // A low-contrast stone seal marks the fork between the guards and the three exits.
   c.save()
-  // The high court ends in a half-round apse facing the main gate.
-  c.beginPath()
-  c.arc(0, 0, 10.44, -.375 * tau, .125 * tau)
-  c.closePath()
-  c.fillStyle = '#394847'
-  c.fill()
-  c.clip()
-  const radii = [.28, 2.12, 3.81, 5.48, 6.64, 8.27, 9.76, 10.43]
-  for (let i = 1; i < radii.length; i++) {
-    const r = radii[i]
-    course(c, radii[i - 1] + .045, r, Math.max(8, Math.round(2.66 * r)), rand)
-  }
-  // Dark drop and a pale lip give the outer courses the look of low steps.
-  for (const r of [9.76, 10.43]) {
-    ring(c, r + .049, .16, '#17273795')
-    ring(c, r - .043, .065, '#f0dfb799')
-  }
-  c.restore()
-  for (let j = 0; j < 450; j++) {
-    const [x, y] = polar(rand() * tau, 3.2 + rand() * 19.4)
-    const s = .1 + rand() * .54
-    fleck(c, x, y, s, .24 * s, '#dbd7b424')
-  }
-  // Inlaid bronze tie straps secure the edges of the high court.
-  c.save()
-  c.rotate(Math.PI / 8)
-  c.scale(1.22, 1.22)
-  for (let j = 0; j < 8; j++) {
+  c.translate(9.45, -9.45)
+  c.scale(1.33, 1.33)
+  ring(c, 3.52, .14, '#354d6075')
+  ring(c, 3.39, .075, '#ddd9bf8c')
+  ring(c, 3.03, .45, '#38556333')
+  for (let i = 0; i < 8; i++) {
     c.rotate(tau / 8)
-    const strap = [[11.5, -.11], [12.7, -.19], [13.02, -.53], [13.47, -.2],
-      [15.74, 0], [13.47, .2], [13.02, .53], [12.7, .19], [11.5, .11]]
-    shape(c, strap, '#464c49ae', '#b7a97e90', .08)
-    shape(c, [[11.95, 0], [13, -.24], [14.69, 0], [13, .24]], '#beb78e9c')
-    ring(c, 13, .15, '#414e4bc5', .061, .724)
-    ring(c, 13, .063, '#d2bc87b5', .063, .722)
+    shape(c, [[0, .49], [-.49, 1.62], [0, 2.72], [.49, 1.62]],
+      '#9abad040', '#4256699c', .092)
+    shape(c, [[0, .64], [.32, 1.66], [0, 2.41]], '#f5eacf57')
+    shape(c, [[-.21, 3.19], [0, 2.92], [.21, 3.19], [0, 3.46]], '#e4d7ae9c')
   }
   c.restore()
-  for (const [angle, offset] of gates) causeway(c, angle, offset, team, rand)
-  for (const [r, width, tint] of [[10.13, .57, '#2d3e43'], [10.13, .35, banners[team].enamel],
-    [10.13, .118, '#cdb783'], [9.39, .14, '#cab781']]) {
-    ring(c, r, width, tint, -.375 * tau, .125 * tau)
-  }
-  // Tufts, lost stones and dark moss spread from the curtain wall.
-  for (let j = 0; j < 211; j++) {
-    const [x, y] = polar(rand() * tau, 17.9 + rand() * 6.81)
-    const w = .49 + 1.56 * rand()
-    wash(c, x, y, w, '#4b603ab9')
-    for (let k = 0; k < 7; k++) {
-      const [px, py] = polar(rand() * tau, rand() * w * .7)
-      fleck(c, x + px, y + py, .06 + rand() * .27, .13, k % 2 ? '#50663774' : '#95a3516f')
-    }
-  }
+  for (const gate of gates) causeway(c, gate, team, rand)
   c.restore()
   c.save()
   c.translate(spawn.x, spawn.y)
-  fountain(c, team, rand)
+  if (sign < 0) c.rotate(Math.PI)
+  fountain(c, team, map.fountainRadius, rand)
   c.restore()
-  plinth(c, core, 3.09, team, rand)
+  plinth(c, core, 3.83, team, rand)
 }
 
 // Ordered RGB channels carry water depth, contact shadows, and canopy shade.
@@ -639,15 +578,15 @@ export function paving(map, shadows, fires) {
   const mask = layer(1024, map.size)
   const rand = seed(68175)
   wilderness(c, map, rand)
-  footpaths(c, map.size, rand)
+  footpaths(c, map.trails, rand)
   banks(c, mask, map, rand)
-  map.lanes.forEach((points, i) => lane(c, points, i === 1 ? 4.35 : 3.48, rand))
+  map.lanes.forEach((points, i) => lane(c, points, map.laneWidths[i] / 2, rand))
   for (const camp of map.camps) {
     if (camp.kind === 'dragon' || camp.kind === 'titan') den(c, mask, camp, rand)
     else clearing(c, camp, rand)
   }
-  map.spawns.forEach((spawn, team) => courtyard(c, spawn, map.cores[team], team, seed(431 + 127 * spawn.x + spawn.y)))
-  for (const tower of map.towers) plinth(c, tower, 2.18, tower.team, rand)
+  map.spawns.forEach((spawn, team) => courtyard(c, map, team, seed(431 + 127 * spawn.x + spawn.y)))
+  for (const tower of [...map.towers, ...map.baseTowers, ...map.inhibitors]) plinth(c, tower, 2.18, tower.team, rand)
   c.globalCompositeOperation = 'lighter'
   for (const [x, y] of fires) wash(c, x, y, 3.8, '#ffac4b5a')
   occlusion(mask, shadows)

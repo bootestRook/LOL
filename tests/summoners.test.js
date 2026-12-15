@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cooldown, defaultSpells, skillFor, summoners, validSpells } from '../shared/data.js'
+import { map } from '../shared/map.js'
 import { cast } from '../server/abilities.js'
 import { Simulation } from '../server/simulation.js'
 import { think } from '../server/bots.js'
@@ -89,15 +90,16 @@ test('barrier absorbs damage and ghost increases speed only for the specified du
 test('pointed spells reject hidden or out-of-range units and wrong target types without cooldown', () => {
   const { sim, me, foe } = duel([4, 6])
   assert.equal(cast(sim, me, 5, 3, 0), false)
-  Object.assign(me, { x: 55, y: 58 })
-  Object.assign(foe, { x: 55, y: 54 })
+  const { x, y } = map.brush[12]
+  Object.assign(me, { x, y: y + 4 })
+  Object.assign(foe, { x, y })
   assert.equal(sim.visible(0, foe), false)
   assert.equal(cast(sim, me, 4, 0, -4), false)
   assert.equal(cast(sim, me, 4), false)
-  Object.assign(foe, { x: 63, y: 58 })
+  Object.assign(foe, { x: me.x + 8, y: me.y })
   assert.equal(cast(sim, me, 4, 8, 0), false)
   assert.deepEqual(me.cd.slice(4), [0, 0])
-  const creep = Object.assign(sim.units.find((u) => u.kind === 'monster'), { x: 55, y: 60, armor: .9 })
+  const creep = Object.assign(sim.units.find((u) => u.kind === 'monster'), { x: me.x, y: me.y + 2, armor: .9 })
   const hp = creep.hp
   assert.ok(cast(sim, me, 5))
   assert.equal(creep.hp, hp - 450)
